@@ -1,0 +1,111 @@
+use ravel::{Record, Token};
+use ravel_json::{Error, Kind, decode, encode, parse, quote};
+
+// Reuse one parser instantiation for all the small negative fixtures.
+fn load<const N: usize>(bytes: &[u8; N], target: &mut [u8; 256]) -> usize {
+    let mut i = 0usize;
+    while i < N {
+        target[i] = bytes[i];
+        i += 1;
+    }
+    N
+}
+
+fn bad<const N: usize>(bytes: &[u8; N], expected: usize) -> bool {
+    let mut buf = [0u8; 256];
+    let len = load(bytes, &mut buf);
+    match parse(&buf, len) {
+        Err(e) => e.offset == expected,
+        Ok(_) => false,
+    }
+}
+
+fn truncations(bytes: &[u8; 256], len: usize) -> bool {
+    let mut i = 0usize;
+    while i < len {
+        match parse(bytes, i) {
+            Err(Error { offset, kind: Kind::UnexpectedEnd }) => {
+                if offset != i { return false; }
+            }
+            _ => return false,
+        }
+        i += 1;
+    }
+    true
+}
+
+fn round_trip() -> u8 {
+    let mut input = [0u8; 256];
+    let n = load(
+        b" { \"items\": [[],[1,[-2]],2147483647], \"count\": -2147483648, \"name\":\"\\uD83D\\uDE03\\u2603\\u00df\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0000\"}",
+        &mut input,
+    );
+    if !truncations(&input, n) { return 1; }
+
+    let record: Record = match decode(&input, n) { Ok(r) => r, Err(_) => return 2 };
+    let expected = [
+        240u8, 159, 152, 131, 226, 152, 131, 195, 159,
+        34, 92, 47, 8, 12, 10, 13, 9, 0,
+    ];
+    if record.name.len() != 18 { return 3; }
+    let mut i = 0usize;
+    while i < 18 {
+        if record.name.bytes()[i] != expected[i] { return 4; }
+        i += 1;
+    }
+    if record.count != -2147483647 - 1 || record.items.len() != 9 { return 5; }
+
+    let mut out = [0u8; 256];
+    let size = match encode(&record, &mut out) { Ok(n) => n, Err(_) => return 6 };
+    let copy: Record = match decode(&out, size) { Ok(r) => r, Err(_) => return 7 };
+    if !copy.name.same(&record.name) || copy.count != record.count { return 8; }
+    if copy.items.len() != 9 { return 9; }
+    match copy.items.at(0) { Ok(Token::Open) => {}, _ => return 10 }
+    match copy.items.at(1) { Ok(Token::Close) => {}, _ => return 11 }
+    match copy.items.at(2) { Ok(Token::Open) => {}, _ => return 12 }
+    match copy.items.at(3) { Ok(Token::Integer(1)) => {}, _ => return 13 }
+    match copy.items.at(4) { Ok(Token::Open) => {}, _ => return 14 }
+    match copy.items.at(5) { Ok(Token::Integer(v)) => if v != -2 { return 15; }, _ => return 16 }
+    match copy.items.at(6) { Ok(Token::Close) => {}, _ => return 17 }
+    match copy.items.at(7) { Ok(Token::Close) => {}, _ => return 18 }
+    match copy.items.at(8) { Ok(Token::Integer(2147483647)) => {}, _ => return 19 }
+    0
+}
+
+fn main() -> u8 {
+    let status = round_trip();
+    if status != 0 { return status; }
+    if !bad(b"{\"x\":01}", 6) { return 20; }
+    if !bad(b"{\"x\":2147483648}", 14) { return 21; }
+    if !bad(b"{\"x\":-2147483649}", 15) { return 22; }
+    if !bad(b"{\"x\":1,}", 7) { return 23; }
+    if !bad(b"{\"x\":[1,]}", 8) { return 24; }
+    if !bad(b"{\"x\":\"\\uDC00\"}", 8) { return 25; }
+    if !bad(b"{\"x\":\"\\uD800x\"}", 12) { return 26; }
+    if !bad(b"{\"x\":\"\\u0g00\"}", 9) { return 27; }
+    if !bad(b"{\"x\":\"\\?\"}", 7) { return 28; }
+    if !bad(b"{\"x\":1,\"x\":2}", 7) { return 29; }
+    if !bad(b"{} []", 3) { return 30; }
+    if !bad(&[123u8, 34, 192, 128, 34, 125], 2) { return 31; }
+    if !bad(b"{\"x\":\"\n\"}", 6) { return 32; }
+    if !bad(b"{\"x\":1.0}", 6) { return 33; }
+    if !bad(b"{\"x\":[[] []]}", 9) { return 34; }
+    let mut out = [0u8; 6];
+    match quote(b"hi\"", 3, &mut out) {
+        Ok(n) => if n != 6 || out[3] != b'\\' || out[4] != b'"' { return 35; },
+        Err(_) => return 36,
+    }
+    match quote(b"hello", 5, &mut out) {
+        Err(Error { offset: 6, kind: Kind::Capacity }) => {},
+        _ => return 37,
+    }
+    if let Ok(_) = quote(b"hi", 3, &mut out) { return 38; }
+    if let Ok(_) = parse(&out, 7) { return 39; }
+    let mut missing = [0u8; 256];
+    let n = load(b"{\"name\":\"Kiwi\"}", &mut missing);
+    let result: Result<Record, Error> = decode(&missing, n);
+    match result {
+        Err(Error { kind: Kind::Schema(ravel::Error::Missing(_)), .. }) => 0,
+        _ => 40,
+    }
+}

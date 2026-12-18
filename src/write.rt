@@ -1,0 +1,154 @@
+use crate::{Kind, Error};
+
+struct Writer<'a, const M: usize> {
+    buffer: &'a mut [u8; M],
+    used: usize,
+    full: bool,
+}
+
+fn hex(value: u8) -> u8
+    requires { value < 16 }
+    ensures { result < 128 }
+{
+    if value < 10 { b'0' + value } else { b'a' + (value - 10) }
+}
+
+impl<'a, const M: usize> Writer<'a, M> {
+    fn byte(&mut self, b: u8) {
+        if self.used == M {
+            self.full = true;
+            return;
+        }
+        self.buffer[self.used] = b;
+        self.used += 1;
+    }
+
+    fn quoted<const N: usize>(&mut self, input: &[u8; N], len: usize) {
+        self.byte(b'"');
+        let mut i = 0usize;
+        while i < len {
+            let b = input[i];
+            if b == b'"' || b == b'\\' {
+                self.byte(b'\\');
+                self.byte(b);
+            } else if b < 32 {
+                self.byte(b'\\');
+                self.byte(b'u');
+                self.byte(b'0');
+                self.byte(b'0');
+                self.byte(hex(b / 16));
+                self.byte(hex(b % 16));
+            } else {
+                self.byte(b);
+            }
+            i += 1;
+        }
+        self.byte(b'"');
+    }
+
+    fn finish(self) -> Result<usize, Error> {
+        if self.full {
+            Err(Error { offset: self.used, kind: Kind::Capacity })
+        } else {
+            Ok(self.used)
+        }
+    }
+}
+
+/// Write one complete JSON string including quotes. Discard output on error.
+pub fn quote<const N: usize, const M: usize>(
+    input: &[u8; N], len: usize, output: &mut [u8; M],
+) -> Result<usize, Error> {
+    if len > N { return Err(Error { offset: N, kind: Kind::Capacity }); }
+    let at = ravel::utf8_error(input, len);
+    if at != len { return Err(Error { offset: at, kind: Kind::InvalidUtf8 }); }
+    let mut writer = Writer { buffer: output, used: 0, full: false };
+    writer.quoted(input, len);
+    writer.finish()
+}
+
+impl<'a, const M: usize> Writer<'a, M> {
+    fn decimal(&mut self, value: u32) {
+        if value >= 10 { self.decimal(value / 10); }
+        self.byte(b'0' + (value % 10) as u8);
+    }
+
+    fn integer(&mut self, value: i32) {
+        if value < 0 {
+            self.byte(b'-');
+            // The magnitude of i32::MIN only fits after widening to unsigned.
+            self.decimal((-(value + 1)) as u32 + 1);
+        } else {
+            self.decimal(value as u32);
+        }
+    }
+
+    fn list(&mut self, list: &ravel::List) -> Result<(), Error> {
+        self.byte(b'[');
+        let mut comma = false;
+        let mut i = 0usize;
+        while i < list.len() {
+            match list.at(i) {
+                Ok(ravel::Token::Integer(n)) => {
+                    if comma { self.byte(b','); }
+                    self.integer(n);
+                    comma = true;
+                }
+                Ok(ravel::Token::Open) => {
+                    if comma { self.byte(b','); }
+                    self.byte(b'[');
+                    comma = false;
+                }
+                Ok(ravel::Token::Close) => {
+                    self.byte(b']');
+                    comma = true;
+                }
+                Err(e) => return Err(Error { offset: self.used, kind: Kind::Schema(e) }),
+            }
+            i += 1;
+        }
+        self.byte(b']');
+        Ok(())
+    }
+
+    fn value(&mut self, value: &ravel::Value) -> Result<(), Error> {
+        match value {
+            ravel::Value::String(text) => self.quoted(text.bytes(), text.len()),
+            ravel::Value::Integer(n) => self.integer(*n),
+            ravel::Value::List(list) => return self.list(list),
+        }
+        Ok(())
+    }
+}
+
+/// Emit compact JSON in object insertion order.
+pub fn write<const M: usize>(object: &ravel::Object, output: &mut [u8; M]) -> Result<usize, Error> {
+    let mut writer = Writer { buffer: output, used: 0, full: false };
+    writer.byte(b'{');
+    let mut i = 0usize;
+    while i < object.len() {
+        let field = match object.field(i) {
+            Ok(it) => it,
+            Err(e) => return Err(Error { offset: writer.used, kind: Kind::Schema(e) }),
+        };
+        match field {
+            ravel::Field::Named(key, value) => {
+                if i != 0 { writer.byte(b','); }
+                writer.quoted(key.bytes(), key.len());
+                writer.byte(b':');
+                if let Err(e) = writer.value(value) { return Err(e); }
+            }
+            ravel::Field::Empty => return Err(Error { offset: writer.used, kind: Kind::Syntax }),
+        }
+        i += 1;
+    }
+    writer.byte(b'}');
+    writer.finish()
+}
+
+pub fn encode<T: ravel::Encode, const M: usize>(value: &T, output: &mut [u8; M]) -> Result<usize, Error> {
+    match value.encode() {
+        Ok(map) => write(&map, output),
+        Err(e) => Err(Error { offset: 0, kind: Kind::Schema(e) }),
+    }
+}
