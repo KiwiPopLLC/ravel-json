@@ -1,0 +1,142 @@
+use crate::{Document, Value, Error, Kind};
+use ravel::{Serializer, Serialize, Optional};
+
+pub struct Builder<'a, const E: usize, const B: usize> {
+    output: &'a mut Document<E, B>,
+    token: [u8; 256],
+    len: usize,
+    error: Optional<Error>,
+}
+
+impl<'a, const E: usize, const B: usize> Builder<'a, E, B> {
+    pub fn new(output: &'a mut Document<E, B>) -> Self {
+        output.clear();
+        Builder { output, token: [0u8; 256], len: 0, error: Optional::None }
+    }
+
+    pub fn ready(&self) -> bool {
+        match &self.error { Optional::None => true, _ => false }
+    }
+
+    fn step(&mut self, result: Result<(), ravel::Error>) {
+        if let Err(e) = result {
+            let kind = match e {
+                ravel::Error::Capacity => Kind::Capacity,
+                _ => Kind::Schema(e),
+            };
+            self.error = Optional::Some(Error { offset: 0, kind });
+        }
+    }
+
+    pub fn open(&mut self, map: bool) {
+        if self.ready() {
+            let r = if map { self.output.serialize_map() } else { self.output.serialize_seq() };
+            self.step(r);
+        }
+    }
+
+    pub fn close(&mut self) {
+        if self.ready() {
+            let r = self.output.end();
+            self.step(r);
+        }
+    }
+
+    pub fn value<T: Serialize>(&mut self, item: &T) {
+        if self.ready() {
+            let r = item.serialize(self.output);
+            self.step(r);
+        }
+    }
+
+    pub fn byte(&mut self, b: u8) {
+        if self.len >= 256 {
+            self.error = Optional::Some(Error { offset: self.len, kind: Kind::Capacity });
+        } else {
+            self.token[self.len] = b;
+            self.len += 1;
+        }
+    }
+
+    pub fn key(&mut self) {
+        if self.ready() {
+            let r = self.output.serialize_str(&self.token, self.len);
+            self.step(r);
+            self.len = 0;
+        }
+    }
+
+    pub fn commit(&mut self) {
+        if self.ready() {
+            if let Err(e) = crate::read::parse_token(&self.token, self.len, self.output) {
+                self.error = Optional::Some(e);
+            }
+            self.len = 0;
+        }
+    }
+
+    pub fn finish(self) -> Result<Value<'a, E, B>, Error> {
+        if let Optional::Some(e) = self.error {
+            self.output.clear();
+            return Err(e);
+        }
+        if !self.output.complete() {
+            self.output.clear();
+            return Err(Error { offset: 0, kind: Kind::Schema(ravel::Error::Unbalanced) });
+        }
+        match self.output.root() {
+            Ok(v) => Ok(v),
+            Err(e) => Err(Error { offset: 0, kind: Kind::Schema(e) }),
+        }
+    }
+}
+
+#[macro_export]
+macro_rules! literal_token {
+    ($token:tt) => { builtin # stringify };
+}
+
+#[macro_export]
+macro_rules! json {
+    ($doc:expr, $root:tt $(,)?) => {{
+        let mut builder = $crate::Builder::new($doc);
+        $crate::json!(@value builder, $root);
+        builder.finish()
+    }};
+    (@value $b:ident, { $($key:literal : $item:tt),* $(,)? }) => {{
+        $b.open(true);
+        $(
+            $crate::json!(@copy $b, $key);
+            $b.key();
+            $crate::json!(@value $b, $item);
+        )*
+        $b.close();
+    }};
+    (@value $b:ident, [ $($item:tt),* $(,)? ]) => {{
+        $b.open(false);
+        $($crate::json!(@value $b, $item);)*
+        $b.close();
+    }};
+    (@value $b:ident, ($item:expr)) => {{
+        if $b.ready() { $b.value(&($item)); }
+    }};
+    (@value $b:ident, null) => { $b.value(&()) };
+    (@value $b:ident, true) => { $b.value(&true) };
+    (@value $b:ident, false) => { $b.value(&false) };
+    (@value $b:ident, $item:literal) => { $crate::json!(@literal $b, $item) };
+    (@value $b:ident, $item:ident) => { $b.value(&$item) };
+    (@literal $b:ident, $token:tt) => {{
+        $crate::json!(@copy $b, $crate::literal_token!($token));
+        $b.commit();
+    }};
+    (@copy $b:ident, $key:expr) => {{
+        if $b.ready() {
+            let text = $key;
+            let mut i = 0usize;
+            while i < text.len() && $b.ready() {
+                $b.byte(text.as_bytes()[i]);
+                i += 1;
+            }
+        }
+    }};
+}

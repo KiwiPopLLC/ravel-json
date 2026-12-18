@@ -263,7 +263,7 @@ pub fn decode<T: ravel::Decode, const N: usize>(input: &[u8; N], len: usize) -> 
 
 use ravel::{Document, Serializer, Deserialize};
 
-fn model(error: ravel::Error, offset: usize) -> Error {
+pub(crate) fn model(error: ravel::Error, offset: usize) -> Error {
     match error {
         ravel::Error::Capacity => Error { offset, kind: Kind::Capacity },
         _ => Error { offset, kind: Kind::Schema(error) },
@@ -433,5 +433,48 @@ pub fn from_slice<T: Deserialize, const N: usize, const E: usize, const B: usize
     match ravel::from_value(scratch) {
         Ok(v) => Ok(v),
         Err(e) => Err(Error { offset: len, kind: Kind::Schema(e) }),
+    }
+}
+
+pub(crate) fn parse_token<const N: usize, const E: usize, const B: usize>(
+    input: &[u8; N], len: usize, out: &mut Document<E, B>,
+) -> Result<(), Error> {
+    let mut r = Reader { input, len, pos: 0 };
+    // The compiler can retain whitespace around a stringified token.
+    let mut buf = [0u8; N];
+    r.space();
+    if let Err(e) = r.scalar(&mut buf, out) { return Err(e); }
+    r.space();
+    if r.pos != len { return Err(r.error(Kind::Syntax)); }
+    Ok(())
+}
+
+impl<'a, const N: usize> StreamDeserializer<'a, N> {
+    pub fn next_raw<const E: usize, const B: usize>(
+        &mut self, scratch: &mut Document<E, B>,
+    ) -> Result<ravel::Optional<crate::RawValue<'a, N>>, Error> {
+        let start = self.reader.pos;
+        match self.next(scratch) {
+            Ok(true) => Ok(ravel::Optional::Some(crate::RawValue::validated(
+                self.reader.input, start, self.reader.pos,
+            ))),
+            Ok(false) => Ok(ravel::Optional::None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// A schema mismatch consumes this value but leaves the next available.
+    /// A syntax error stops the stream because there is no known boundary.
+    pub fn next_as<T: Deserialize, const E: usize, const B: usize>(
+        &mut self, scratch: &mut Document<E, B>,
+    ) -> Result<ravel::Optional<T>, Error> {
+        match self.next(scratch) {
+            Ok(true) => match ravel::from_value(scratch) {
+                Ok(v) => Ok(ravel::Optional::Some(v)),
+                Err(e) => Err(Error { offset: self.reader.pos, kind: Kind::Schema(e) }),
+            }
+            Ok(false) => Ok(ravel::Optional::None),
+            Err(e) => Err(e),
+        }
     }
 }

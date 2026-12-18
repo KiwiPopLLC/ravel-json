@@ -35,3 +35,15 @@ impl Error {
 
 mod pointer;
 pub use pointer::pointer;
+
+mod literal;
+pub use literal::Builder;
+
+mod edit;
+pub use edit::{replace, add, remove};
+
+mod raw;
+pub use raw::{RawValue, from_raw, to_raw_value};
+
+mod location;
+pub use location::{Category, Location};

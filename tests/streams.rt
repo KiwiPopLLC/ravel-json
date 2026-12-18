@@ -1,0 +1,50 @@
+use ravel::{Optional, Serializer};
+use ravel_json::{Category, Document, Error, StreamDeserializer};
+
+pub fn test() -> u8 {
+    let mut input = [0u8; 256];
+    let mut out = [0u8; 256];
+    let mut scratch = Document::<16, 64>::new();
+    let n = super::load(b"\n { \"x\" : \"\\u0041\" } \t false\n 256  9", &mut input);
+    let mut stream = match StreamDeserializer::new(&input, n) { Ok(s) => s, Err(_) => return 137 };
+    let raw = match stream.next_raw(&mut scratch) { Ok(Optional::Some(v)) => v, _ => return 138 };
+    if raw.byte_offset() != 2 || raw.len() != 18 { return 139; }
+
+    let flag: Result<Optional<bool>, Error> = stream.next_as(&mut scratch);
+    match flag { Ok(Optional::Some(false)) => {}, _ => return 140 }
+    let overflow: Result<Optional<u8>, Error> = stream.next_as(&mut scratch);
+    match overflow {
+        Err(e) => match e.classify() { Category::Data => {}, _ => return 141 },
+        _ => return 142,
+    }
+    let small: Result<Optional<u8>, Error> = stream.next_as(&mut scratch);
+    match small { Ok(Optional::Some(9)) => {}, _ => return 143 }
+    match stream.next_raw(&mut scratch) { Ok(Optional::None) => {}, _ => return 144 }
+
+    let mut writer = ravel_json::Serializer::new(&mut out);
+    if let Err(_) = writer.serialize_seq() { return 145; }
+    if let Err(_) = writer.raw_value(&raw) { return 146; }
+    if let Err(_) = writer.serialize_bool(true) { return 147; }
+    if let Err(_) = writer.end() { return 148; }
+    let count = match writer.finish() { Ok(m) => m, Err(_) => return 149 };
+    let size = super::load(b"[{ \"x\" : \"\\u0041\" },true]", &mut input);
+    if count != size { return 150; }
+    let mut i = 0usize;
+    while i < count {
+        if out[i] != input[i] { return 151; }
+        i += 1;
+    }
+
+    let raw = match ravel_json::from_raw(&input, size, &mut scratch) { Ok(v) => v, Err(_) => return 152 };
+    match raw.copy_to(&mut out) { Ok(m) => if m != size { return 153; }, _ => return 154 }
+    let made = match ravel_json::to_raw_value(&false, &mut out) { Ok(v) => v, Err(_) => return 155 };
+    if made.len() != 5 { return 156; }
+    let n = super::load(b"{\n  \"x\": [1,\n  ]\n}", &mut input);
+    let error = match ravel_json::from_raw(&input, n, &mut scratch) { Ok(_) => return 157, Err(e) => e };
+    match error.classify() { Category::Syntax => {}, _ => return 158 }
+    match error.location(&input, n) {
+        Ok(loc) => if loc.line != 3 || loc.column != 3 { return 159; },
+        Err(_) => return 160,
+    }
+    0
+}

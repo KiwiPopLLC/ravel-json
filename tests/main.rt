@@ -1,3 +1,5 @@
+mod streams;
+mod edit;
 mod derive;
 mod general;
 use ravel::{Record, Token};
@@ -110,7 +112,11 @@ fn main() -> u8 {
         Err(Error { kind: Kind::Schema(ravel::Error::Missing(_)), .. }) => {
             let code = general::test();
             if code != 0 { return code; }
-            derive::test()
+            let derived = derive::test();
+            if derived != 0 { return derived; }
+            let edited = edit::test();
+            if edited != 0 { return edited; }
+            streams::test()
         }
         _ => 40,
     }

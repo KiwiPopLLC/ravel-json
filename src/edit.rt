@@ -1,0 +1,145 @@
+//! Edit one pointer in a single pass over a tree. The destination can have
+//! a different capacity. The source and any borrowed replacement stay valid.
+use crate::{Document, Error, Kind, Value};
+use crate::pointer::Path;
+use crate::read::model;
+use ravel::{Deserializer, Serialize, Serializer};
+
+#[derive(Copy)]
+enum Operation { Add, Replace, Remove }
+
+/// Return the matching entry ordinal. For a new key, use the insertion
+/// point at the end. Refuse to pick between duplicate keys.
+fn locate<const E: usize, const B: usize, const N: usize>(
+    value: &Value<'_, E, B>, path: &Path<'_, N>, adding: bool,
+) -> Result<usize, Error> {
+    let at = path.start;
+    let len = value.len();
+    if value.is_array() {
+        if adding && path.size == 1 && path.key[0] == b'-' { return Ok(len); }
+        let n = match path.index() { Ok(i) => i, Err(e) => return Err(e) };
+        if n < len || (adding && n == len) { return Ok(n); }
+        return Err(model(ravel::Error::Index, at));
+    }
+    if !value.is_object() { return Err(model(ravel::Error::TypeMismatch, at)); }
+    let mut it = match value.children() { Ok(v) => v, Err(e) => return Err(model(e, at)) };
+    let mut i = 0usize;
+    let mut found = len;
+    while it.has_next() {
+        let key = match it.next() { Ok(v) => v, Err(e) => return Err(model(e, at)) };
+        if key.equals(&path.key, path.size) {
+            if found != len { return Err(model(ravel::Error::DuplicateKey, at)); }
+            found = i;
+        }
+        if let Err(e) = it.next() { return Err(model(e, at)); }
+        i += 1;
+    }
+    if found == len && !adding { return Err(model(ravel::Error::MissingKey, at)); }
+    Ok(found)
+}
+
+// Copy complete members [start, end). Children skip their subtrees without
+// recursion. At most two scans are needed to copy the siblings at any level.
+fn copy_range<const E: usize, const B: usize, S: Serializer>(
+    value: &Value<'_, E, B>, start: usize, end: usize, out: &mut S,
+) -> Result<(), ravel::Error> {
+    if start >= end { return Ok(()); }
+    let mut it = match value.children() { Ok(v) => v, Err(e) => return Err(e) };
+    let mut i = 0usize;
+    while i < end {
+        if value.is_object() {
+            let key = match it.next() { Ok(v) => v, Err(e) => return Err(e) };
+            if i >= start {
+                if let Err(e) = key.serialize(out) { return Err(e); }
+            }
+        }
+        let child = match it.next() { Ok(v) => v, Err(e) => return Err(e) };
+        if i >= start {
+            if let Err(e) = child.serialize(out) { return Err(e); }
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+fn rewrite<T: Serialize, const E: usize, const B: usize, const N: usize, S: Serializer>(
+    root: &Value<'_, E, B>, cursor: &mut Path<'_, N>, op: Operation, item: &T, out: &mut S,
+) -> Result<(), Error> {
+    let mut parents = [*root; E];
+    let mut resume = [0usize; E];
+    let mut depth = 0usize;
+    let mut value = *root;
+    let remove = match op { Operation::Remove => true, _ => false };
+    if remove && cursor.done() { return Err(model(ravel::Error::Unbalanced, 0)); }
+    while !cursor.done() {
+        if let Err(e) = cursor.advance() { return Err(e); }
+        let at = cursor.start;
+        let adding = match op { Operation::Add => cursor.done(), _ => false };
+        let index = match locate(&value, cursor, adding) { Ok(i) => i, Err(e) => return Err(e) };
+        if depth == E { return Err(model(ravel::Error::Capacity, at)); }
+
+        let open = if value.is_object() { out.serialize_map() } else { out.serialize_seq() };
+        if let Err(e) = open { return Err(model(e, at)); }
+        if let Err(e) = copy_range(&value, 0, index, out) { return Err(model(e, at)); }
+        if value.is_object() && !(cursor.done() && remove) {
+            if let Err(e) = out.serialize_str(&cursor.key, cursor.size) { return Err(model(e, at)); }
+        }
+        parents[depth] = value;
+        // Inserting into an array shifts the original element to the right.
+        resume[depth] = if index == value.len() || (adding && value.is_array()) { index } else { index + 1 };
+        depth += 1;
+        if !cursor.done() {
+            value = if value.is_object() {
+                match value.get_entry(index) { Ok(pair) => pair.1, Err(e) => return Err(model(e, at)) }
+            } else {
+                match value.get_index(index) { Ok(v) => v, Err(e) => return Err(model(e, at)) }
+            };
+        }
+    }
+    if !remove {
+        if let Err(e) = item.serialize(out) { return Err(model(e, cursor.start)); }
+    }
+    while depth != 0 {
+        depth -= 1;
+        let parent = parents[depth];
+        if let Err(e) = copy_range(&parent, resume[depth], parent.len(), out) {
+            return Err(model(e, cursor.start));
+        }
+        if let Err(e) = out.end() { return Err(model(e, cursor.start)); }
+    }
+    Ok(())
+}
+
+fn apply<T: Serialize, const E: usize, const B: usize, const N: usize, const O: usize, const P: usize>(
+    root: &Value<'_, E, B>, path: &[u8; N], len: usize, op: Operation, item: &T, out: &mut Document<O, P>,
+) -> Result<(), Error> {
+    out.clear();
+    let mut cursor = match Path::new(path, len) { Ok(v) => v, Err(e) => return Err(e) };
+    if let Err(e) = rewrite(root, &mut cursor, op, item, out) {
+        out.clear();
+        return Err(e);
+    }
+    if !out.complete() {
+        out.clear();
+        return Err(model(ravel::Error::Unbalanced, len));
+    }
+    Ok(())
+}
+
+pub fn replace<T: Serialize, const E: usize, const B: usize, const N: usize, const O: usize, const P: usize>(
+    root: &Value<'_, E, B>, path: &[u8; N], len: usize, item: &T, out: &mut Document<O, P>,
+) -> Result<(), Error> {
+    apply(root, path, len, Operation::Replace, item, out)
+}
+
+pub fn add<T: Serialize, const E: usize, const B: usize, const N: usize, const O: usize, const P: usize>(
+    root: &Value<'_, E, B>, path: &[u8; N], len: usize, item: &T, out: &mut Document<O, P>,
+) -> Result<(), Error> {
+    apply(root, path, len, Operation::Add, item, out)
+}
+
+pub fn remove<const E: usize, const B: usize, const N: usize, const O: usize, const P: usize>(
+    root: &Value<'_, E, B>, path: &[u8; N], len: usize, out: &mut Document<O, P>,
+) -> Result<(), Error> {
+    apply(root, path, len, Operation::Remove, &(), out)
+}
