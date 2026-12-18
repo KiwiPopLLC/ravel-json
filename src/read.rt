@@ -1,0 +1,257 @@
+//! Iterative parser for one bounded Ravel object. Array nesting never
+//! consumes the machine stack. All offsets refer to the original input.
+use crate::{Error, Kind};
+use ravel::{List, Object, Text, Token, Value};
+
+struct Reader<'a, const N: usize> {
+    input: &'a [u8; N],
+    len: usize,
+    pos: usize,
+}
+
+fn digit(b: u8) -> bool
+    ensures { result ≡ true ↔ (48 ≤ b) × (b ≤ 57) }
+{
+    b >= b'0' && b <= b'9'
+}
+
+fn hex(b: u8) -> u32
+    ensures { result ≤ 16 }
+{
+    if digit(b) { (b - b'0') as u32 }
+    else if b >= b'A' && b <= b'F' { (b - b'A') as u32 + 10 }
+    else if b >= b'a' && b <= b'f' { (b - b'a') as u32 + 10 }
+    else { 16 }
+}
+
+// Only Unicode scalar values reach here. Return the new byte count.
+fn append(buf: &mut [u8; 128], len: usize, scalar: u32, at: usize) -> Result<usize, Error> {
+    let width = if scalar <= 127 { 1usize }
+        else if scalar <= 2047 { 2usize }
+        else if scalar <= 65535 { 3usize }
+        else { 4usize };
+    if width > 128 - len { return Err(Error { offset: at, kind: Kind::Capacity }); }
+    if width == 1 {
+        buf[len] = scalar as u8;
+    } else {
+        let mut value = scalar;
+        let mut j = width - 1;
+        while j > 0 {
+            buf[len + j] = 128 + (value % 64) as u8;
+            value = value / 64;
+            j -= 1;
+        }
+        let prefix = if width == 2 { 192u8 } else if width == 3 { 224u8 } else { 240u8 };
+        buf[len] = prefix + value as u8;
+    }
+    Ok(len + width)
+}
+
+impl<'a, const N: usize> Reader<'a, N> {
+    fn error(&self, kind: Kind) -> Error {
+        if self.pos == self.len {
+            Error { offset: self.pos, kind: Kind::UnexpectedEnd }
+        } else {
+            Error { offset: self.pos, kind }
+        }
+    }
+
+    // NUL is never a valid unescaped token. Check pos for EOF diagnostics.
+    fn peek(&self) -> u8 {
+        if self.pos == self.len { 0 } else { self.input[self.pos] }
+    }
+
+    fn eat(&mut self, expected: u8) -> bool {
+        if self.pos < self.len && self.input[self.pos] == expected {
+            self.pos += 1;
+            return true;
+        }
+        false
+    }
+
+    fn space(&mut self) {
+        loop {
+            let b = self.peek();
+            if b != b' ' && b != 9 && b != 10 && b != 13 { return; }
+            self.pos += 1;
+        }
+    }
+
+    fn code_unit(&mut self) -> Result<u32, Error> {
+        let mut value = 0u32;
+        let mut i = 0usize;
+        while i < 4 {
+            let d = hex(self.peek());
+            if d == 16 { return Err(self.error(Kind::Escape)); }
+            value = value * 16 + d;
+            self.pos += 1;
+            i += 1;
+        }
+        Ok(value)
+    }
+
+    fn unicode(&mut self) -> Result<u32, Error> {
+        let start = self.pos;
+        let high = match self.code_unit() { Ok(v) => v, Err(e) => return Err(e) };
+        if high < 0xd800 || high > 0xdfff { return Ok(high); }
+        if high >= 0xdc00 { return Err(Error { offset: start, kind: Kind::Escape }); }
+        if !self.eat(b'\\') || !self.eat(b'u') { return Err(self.error(Kind::Escape)); }
+        let second = self.pos;
+        let low = match self.code_unit() { Ok(v) => v, Err(e) => return Err(e) };
+        if low < 0xdc00 || low > 0xdfff {
+            return Err(Error { offset: second, kind: Kind::Escape });
+        }
+        Ok(0x10000 + (high - 0xd800) * 1024 + (low - 0xdc00))
+    }
+
+    fn escape(&mut self) -> Result<u32, Error> {
+        let b = self.peek();
+        if self.eat(b'u') { return self.unicode(); }
+        let scalar = match b {
+            b'"' | b'/' | b'\\' => b as u32,
+            b'b' => 8,
+            b'f' => 12,
+            b'n' => 10,
+            b'r' => 13,
+            b't' => 9,
+            _ => return Err(self.error(Kind::Escape)),
+        };
+        self.pos += 1;
+        Ok(scalar)
+    }
+
+    fn string(&mut self) -> Result<Text, Error> {
+        if !self.eat(b'"') { return Err(self.error(Kind::Syntax)); }
+        let mut bytes = [0u8; 128];
+        let mut len = 0usize;
+        while !self.eat(b'"') {
+            let at = self.pos;
+            if self.eat(b'\\') {
+                let scalar = match self.escape() { Ok(v) => v, Err(e) => return Err(e) };
+                len = match append(&mut bytes, len, scalar, at) {
+                    Ok(next) => next, Err(e) => return Err(e),
+                };
+            } else {
+                let b = self.peek();
+                if b < 32 { return Err(self.error(Kind::Syntax)); }
+                if len == 128 { return Err(self.error(Kind::Capacity)); }
+                bytes[len] = b;
+                len += 1;
+                self.pos += 1;
+            }
+        }
+        match Text::from_bytes(&bytes, len) {
+            Ok(t) => Ok(t),
+            Err(e) => Err(Error { offset: self.pos - 1, kind: Kind::Schema(e) }),
+        }
+    }
+
+    fn integer(&mut self) -> Result<i32, Error> {
+        let negative = self.eat(b'-');
+        if self.eat(b'0') {
+            if digit(self.peek()) { return Err(self.error(Kind::Number)); }
+            return Ok(0);
+        }
+        if !digit(self.peek()) { return Err(self.error(Kind::Number)); }
+        let limit = if negative { 2147483648u32 } else { 2147483647u32 };
+        let mut value = 0u32;
+        while digit(self.peek()) {
+            let d = (self.peek() - b'0') as u32;
+            if value > (limit - d) / 10 { return Err(self.error(Kind::Number)); }
+            value = value * 10 + d;
+            self.pos += 1;
+        }
+        if value == 2147483648 { return Ok(-2147483647 - 1); }
+        if negative { Ok(-(value as i32)) } else { Ok(value as i32) }
+    }
+
+    // Entered just after the outer '['. Empty arrays are allowed, trailing
+    // commas are not. Ravel's token stream records only nested brackets.
+    fn list(&mut self) -> Result<List, Error> {
+        let mut list = List::new();
+        let mut depth = 0usize;
+        let mut want_item = true;
+        let mut may_close = true;
+        loop {
+            self.space();
+            let at = self.pos;
+            let token = if may_close && self.eat(b']') {
+                if depth == 0 { return Ok(list); }
+                depth -= 1;
+                want_item = false;
+                Token::Close
+            } else if !want_item {
+                if !self.eat(b',') { return Err(self.error(Kind::Syntax)); }
+                want_item = true;
+                may_close = false;
+                continue;
+            } else if self.eat(b'[') {
+                depth += 1;
+                may_close = true;
+                Token::Open
+            } else {
+                let n = match self.integer() { Ok(x) => x, Err(e) => return Err(e) };
+                want_item = false;
+                may_close = true;
+                Token::Integer(n)
+            };
+            if let Err(_) = list.push(token) {
+                return Err(Error { offset: at, kind: Kind::Capacity });
+            }
+        }
+    }
+
+    fn value(&mut self) -> Result<Value, Error> {
+        if self.peek() == b'"' {
+            match self.string() { Ok(v) => Ok(Value::String(v)), Err(e) => Err(e) }
+        } else if self.eat(b'[') {
+            match self.list() { Ok(v) => Ok(Value::List(v)), Err(e) => Err(e) }
+        } else if self.peek() == b'-' || digit(self.peek()) {
+            match self.integer() { Ok(v) => Ok(Value::Integer(v)), Err(e) => Err(e) }
+        } else {
+            Err(self.error(Kind::Syntax))
+        }
+    }
+
+    fn object(&mut self) -> Result<Object, Error> {
+        self.space();
+        if !self.eat(b'{') { return Err(self.error(Kind::Syntax)); }
+        self.space();
+        let mut object = Object::new();
+        if self.eat(b'}') { return Ok(object); }
+        loop {
+            self.space();
+            let start = self.pos;
+            let key = match self.string() { Ok(t) => t, Err(e) => return Err(e) };
+            self.space();
+            if !self.eat(b':') { return Err(self.error(Kind::Syntax)); }
+            self.space();
+            let value = match self.value() { Ok(v) => v, Err(e) => return Err(e) };
+            if let Err(e) = object.put(key, value) {
+                return Err(Error { offset: start, kind: Kind::Schema(e) });
+            }
+            self.space();
+            if self.eat(b'}') { return Ok(object); }
+            if !self.eat(b',') { return Err(self.error(Kind::Syntax)); }
+        }
+    }
+}
+
+pub fn parse<const N: usize>(input: &[u8; N], len: usize) -> Result<Object, Error> {
+    if len > N { return Err(Error { offset: N, kind: Kind::Capacity }); }
+    let at = ravel::utf8_error(input, len);
+    if at != len { return Err(Error { offset: at, kind: Kind::InvalidUtf8 }); }
+    let mut reader = Reader { input, len, pos: 0 };
+    let object = match reader.object() { Ok(v) => v, Err(e) => return Err(e) };
+    reader.space();
+    if reader.pos != len { return Err(reader.error(Kind::Syntax)); }
+    Ok(object)
+}
+
+pub fn decode<T: ravel::Decode, const N: usize>(input: &[u8; N], len: usize) -> Result<T, Error> {
+    let object = match parse(input, len) { Ok(obj) => obj, Err(e) => return Err(e) };
+    match T::decode(&object) {
+        Ok(v) => Ok(v),
+        Err(e) => Err(Error { offset: len, kind: Kind::Schema(e) }),
+    }
+}

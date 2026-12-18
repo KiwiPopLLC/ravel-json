@@ -1,0 +1,20 @@
+//! JSON for Ravel's bounded object model.
+mod read;
+pub use read::{parse, decode};
+mod write;
+pub use write::{quote, write, encode};
+
+pub enum Kind {
+    Syntax,
+    UnexpectedEnd,
+    InvalidUtf8,
+    Escape,
+    Number,
+    Capacity,
+    Schema(ravel::Error),
+}
+
+pub struct Error {
+    pub offset: usize,
+    pub kind: Kind,
+}
