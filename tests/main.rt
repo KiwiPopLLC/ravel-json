@@ -1,3 +1,4 @@
+mod general;
 use ravel::{Record, Token};
 use ravel_json::{Error, Kind, decode, encode, parse, quote};
 
@@ -105,7 +106,7 @@ fn main() -> u8 {
     let n = load(b"{\"name\":\"Kiwi\"}", &mut missing);
     let result: Result<Record, Error> = decode(&missing, n);
     match result {
-        Err(Error { kind: Kind::Schema(ravel::Error::Missing(_)), .. }) => 0,
+        Err(Error { kind: Kind::Schema(ravel::Error::Missing(_)), .. }) => general::test(),
         _ => 40,
     }
 }

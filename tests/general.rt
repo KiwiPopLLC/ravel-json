@@ -1,0 +1,140 @@
+use ravel::{Deserializer, Serializer, Optional};
+use ravel_json::{Document, Error, Kind, parse_value, pointer, to_writer, to_writer_pretty, StreamDeserializer};
+
+fn same<const N: usize, const M: usize>(output: &[u8; N], n: usize, expected: &[u8; M]) -> bool {
+    if n != M || n > N { return false; }
+    let mut i = 0usize;
+    while i < M {
+        if output[i] != expected[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn test() -> u8 {
+    let mut doc = Document::<64, 256>::new();
+    let mut buf = [0u8; 256];
+    let len = super::load(b"{\"a/b\":{\"~x\":[null,false,true,-0,-10.300E-7,\"\\ud83d\\ude00\",{},[]]},\"\":\"ok\"}", &mut buf);
+    if let Err(_) = parse_value(&buf, len, &mut doc) { return 41; }
+    let root = match doc.root() { Ok(v) => v, Err(_) => return 42 };
+    let array = match pointer(&root, b"/a~1b/~0x", 9) { Ok(v) => v, Err(_) => return 43 };
+    if !array.is_array() || array.len() != 8 { return 44; }
+    let nil = match array.get_index(0) { Ok(v) => v, Err(_) => return 45 };
+    if !nil.is_null() { return 46; }
+    let flag: bool = match array.element(2) { Ok(v) => v, Err(_) => return 47 };
+    if !flag { return 48; }
+    let decimal = match pointer(&root, b"/a~1b/~0x/4", 11) { Ok(v) => v, Err(_) => return 49 };
+    if !decimal.is_number() || !decimal.equals(b"-10.300E-7", 10) { return 50; }
+    let emoji = match array.get_index(5) { Ok(v) => v, Err(_) => return 51 };
+    if !emoji.equals(&[240u8, 159, 152, 128], 4) { return 52; }
+    let empty_key = match pointer(&root, b"/", 1) { Ok(v) => v, Err(_) => return 53 };
+    if !empty_key.equals(b"ok", 2) { return 54; }
+    if let Ok(_) = pointer(&array, b"/01", 3) { return 55; }
+    if let Ok(_) = pointer(&root, b"/~2", 3) { return 56; }
+    if let Ok(_) = pointer(&array, b"/18446744073709551616", 21) { return 57; }
+
+    let n = match to_writer(&root, &mut buf) { Ok(n) => n, Err(_) => return 58 };
+    if let Err(_) = parse_value(&buf, n, &mut doc) { return 59; }
+    let again = match doc.root() { Ok(v) => v, Err(_) => return 60 };
+    let nested = match pointer(&again, b"/a~1b/~0x/4", 11) { Ok(v) => v, Err(_) => return 61 };
+    if !nested.equals(b"-10.300E-7", 10) { return 62; }
+    let data: Result<(u64, Optional<bool>), i32> = Ok((18446744073709551615, Optional::None));
+    let m = match to_writer_pretty(&data, &mut buf) { Ok(n) => n, Err(_) => return 63 };
+    if !same(&buf, m, b"{\n  \"Ok\": [\n    18446744073709551615,\n    null\n  ]\n}") { return 64; }
+    let typed: Result<(u64, Optional<bool>), i32> = match ravel_json::from_slice(&buf, m, &mut doc) {
+        Ok(v) => v, Err(_) => return 65,
+    };
+    match typed { Ok((18446744073709551615, Optional::None)) => {}, _ => return 66 }
+    let mut tiny = [0u8; 4];
+    match ravel_json::to_string(&false, &mut tiny) {
+        Err(Error { kind: Kind::Capacity, offset: 4 }) => {}, _ => return 67,
+    }
+    let mut writer = ravel_json::Serializer::new(&mut buf);
+    if let Err(_) = writer.serialize_map() { return 68; }
+    if let Ok(_) = writer.serialize_i64(1) { return 69; }
+    if let Err(_) = writer.serialize_str(b"key", 3) { return 70; }
+    if let Ok(_) = writer.end() { return 71; }
+    if let Ok(_) = writer.finish() { return 72; }
+    stream()
+}
+
+fn stream() -> u8 {
+    let mut doc = Document::<64, 256>::new();
+    let mut input = [0u8; 256];
+    let n = super::load(b" true\n[null]\t{\"ok\":false} 0.5e+2 ", &mut input);
+    let mut stream = match StreamDeserializer::new(&input, n) { Ok(s) => s, Err(_) => return 73 };
+    let mut count = 0usize;
+    loop {
+        match stream.next(&mut doc) {
+            Ok(true) => count += 1,
+            Ok(false) => break,
+            Err(_) => return 74,
+        }
+        if !doc.complete() { return 75; }
+    }
+    if count != 4 || stream.byte_offset() != n { return 76; }
+    errors()
+}
+
+fn reject<const N: usize>(input: &[u8; N], offset: usize) -> bool {
+    let mut buf = [0u8; 256];
+    let mut doc = Document::<64, 256>::new();
+    let len = super::load(input, &mut buf);
+    match parse_value(&buf, len, &mut doc) {
+        Err(e) => e.offset == offset && (e.is_eof() || e.is_syntax()) && !doc.complete(),
+        Ok(()) => false,
+    }
+}
+
+fn errors() -> u8 {
+    if !reject(b"  ", 2) || !reject(b"null false", 5) || !reject(b"nulltrue", 4) { return 77; }
+    if !reject(b"[-1,]", 4) || !reject(b"[true false]", 6) || !reject(b"[,1]", 1) { return 78; }
+    if !reject(b"{\"k\":}", 5) || !reject(b"{\"k\":1,}", 7) || !reject(b"{1:0}", 1) { return 79; }
+    if !reject(b"01", 1) || !reject(b"1.", 2) || !reject(b"-.2", 1) { return 80; }
+    if !reject(b"1e", 2) || !reject(b"1E+x", 3) || !reject(b"1e2+", 3) { return 81; }
+    if !reject(b"NaN", 0) || !reject(b"-Infinity", 1) || !reject(b"falsE", 4) { return 82; }
+    if !reject(b"\"\\udc00\"", 3) || !reject(b"\"\\ud800!\"", 7) { return 83; }
+    if !reject(&[34u8, 0xff, 34], 1) || !reject(b"\"a\tb\"", 2) { return 84; }
+
+    let mut buf = [0u8; 256];
+    let mut doc = Document::<64, 256>::new();
+    let mut i = 0usize;
+    while i < 32 {
+        buf[i] = b'[';
+        buf[63 - i] = b']';
+        i += 1;
+    }
+    if let Err(_) = parse_value(&buf, 64, &mut doc) { return 85; }
+    let root = match doc.root() { Ok(v) => v, Err(_) => return 86 };
+    match to_writer(&root, &mut buf) { Ok(64) => {}, _ => return 87 }
+    buf[32] = b'[';
+    buf[64] = b']';
+    buf[65] = b']';
+    match parse_value(&buf, 66, &mut doc) {
+        Err(Error { kind: Kind::Capacity, offset: 64 }) => {}, _ => return 88,
+    }
+    if doc.complete() { return 89; }
+
+    let mut long = [b'x'; 256];
+    long[0] = b'"';
+    long[255] = b'"';
+    if let Err(_) = parse_value(&long, 256, &mut doc) { return 90; }
+    let text = match doc.root() { Ok(v) => v, Err(_) => return 91 };
+    match text.copy_to(&mut buf) { Ok(254) => {}, _ => return 92 }
+    if buf[253] != b'x' { return 93; }
+    let n = super::load(b"{\"a\":true,\"\\u0061\":false}", &mut buf);
+    if let Err(_) = parse_value(&buf, n, &mut doc) { return 94; }
+    let object = match doc.root() { Ok(v) => v, Err(_) => return 95 };
+    match object.get(b"a", 1) { Err(ravel::Error::DuplicateKey) => {}, _ => return 96 }
+    let m = super::load(b"256", &mut buf);
+    let narrow: Result<u8, Error> = ravel_json::from_str(&buf, m, &mut doc);
+    match narrow { Err(e) => if !e.is_data() || e.offset != 3 { return 97; }, _ => return 98 }
+
+    let len = super::load(b"0 [true,]", &mut buf);
+    let mut stream = match StreamDeserializer::new(&buf, len) { Ok(v) => v, Err(_) => return 99 };
+    match stream.next(&mut doc) { Ok(true) => {}, _ => return 100 }
+    match stream.next(&mut doc) { Err(e) => if e.offset != 8 { return 101; }, _ => return 102 }
+    if doc.complete() { return 103; }
+    match stream.next(&mut doc) { Ok(false) => {}, _ => return 104 }
+    0
+}

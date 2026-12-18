@@ -1,8 +1,11 @@
-//! JSON for Ravel's bounded object model.
+//! JSON values, typed decoding, streaming and serialization in caller storage.
 mod read;
-pub use read::{parse, decode};
+pub use read::{parse, decode, parse_value, from_slice, StreamDeserializer};
+pub use read::from_slice as from_str;
 mod write;
-pub use write::{quote, write, encode};
+pub use write::{quote, write, encode, Serializer, to_writer, to_writer_pretty};
+pub use write::{to_writer as to_string, to_writer_pretty as to_string_pretty};
+pub use ravel::{Document, ValueRef as Value, Kind as ValueKind, from_value, to_value};
 
 pub enum Kind {
     Syntax,
@@ -18,3 +21,17 @@ pub struct Error {
     pub offset: usize,
     pub kind: Kind,
 }
+
+impl Error {
+    pub fn is_eof(&self) -> bool { match self.kind { Kind::UnexpectedEnd => true, _ => false } }
+    pub fn is_data(&self) -> bool { match self.kind { Kind::Schema(_) => true, _ => false } }
+    pub fn is_syntax(&self) -> bool {
+        match self.kind {
+            Kind::Syntax | Kind::Escape | Kind::InvalidUtf8 | Kind::Number => true,
+            _ => false,
+        }
+    }
+}
+
+mod pointer;
+pub use pointer::pointer;
