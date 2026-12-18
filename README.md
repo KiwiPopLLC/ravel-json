@@ -1,25 +1,43 @@
 # Ravel JSON
 
-A JSON adapter for [Ravel](https://github.com/KiwiPopLLC/ravel) in [Rattle](https://github.com/anthropics/rattle). It reads and writes a bounded subset of JSON for typed records. It has no runtime or network dependency.
+A JSON adapter for [Ravel](https://github.com/KiwiPopLLC/ravel) in [Rattle](https://github.com/anthropics/rattle). Parse into a borrowed [Value](https://docs.rs/serde_json/latest/serde_json/value/enum.Value.html)-style view, deserialize typed data or write directly into caller storage. No runtime, allocator or network dependency.
 
-## API
+## Read any JSON value
 
-- `decode(input, len)` parses one UTF-8 JSON object and calls the target type's `ravel::Decode` implementation.
-- `encode(&record, output)` calls `ravel::Encode` and writes compact UTF-8 JSON in field insertion order.
-- `parse(input, len)` and `write(&object, output)` operate directly on a `ravel::Object`.
-- `quote(input, len, output)` validates UTF-8 and writes a complete JSON string with its surrounding quotes. This helper accepts any input length within the caller's array.
+```rust
+use ravel::Deserializer;
+use ravel_json::{Document, parse_value, pointer};
 
-All buffers are borrowed byte arrays. Use only the first `n` output bytes on `Ok(n)`. Discard partial output on error. Decoded objects and records own their values. The [tests](tests/main.rt) use `ravel::Record` to exercise both directions.
+fn active() -> bool {
+    let mut doc = Document::<16, 64>::new();
+    let data = b"{\"items\":[true,false]}";
+    if let Err(_) = parse_value(data, 22, &mut doc) { return false; }
+    let root = match doc.root() { Ok(v) => v, Err(_) => return false };
+    let item = match pointer(&root, b"/items/0", 8) { Ok(v) => v, Err(_) => return false };
+    match item.as_bool() { Ok(flag) => flag, Err(_) => false }
+}
+```
 
-## Supported values
+`parse_value(input, len, &mut doc)` requires one complete value and clears the document on failure. It accepts null, booleans, decimal numbers, strings, mixed arrays and objects at any level. Raw UTF-8 and escaped Unicode, including paired UTF-16 surrogates, decode to the same bytes. Decimal spelling is preserved exactly, including fractions, exponents and integers wider than 64 bits. Integer accessors reject fractional tokens and overflow. There is no binary floating-point conversion.
 
-One object can contain up to eight distinct keys. Values can be strings, signed 32-bit integers or nested arrays of integers. Each key and string occupies at most 128 UTF-8 bytes after unescaping. A list holds 64 tokens, one per integer or nested bracket, excluding the outer brackets. Parsing arrays uses an iterative loop. Nested objects, floating point numbers, exponents, booleans, null and arrays containing other value types are outside this first version.
+- `Document<E, B>` owns a tree. Allow one event per scalar or key and two per container, plus `B` bytes total for decoded strings, keys and number tokens. Parsing and serialization use iterative traversal. The parser needs an additional `E` flags and `B` scratch bytes. Size the arrays for the stack.
+- `Value` is a borrowed view into a complete document. Use `get`, `get_index`, `children` or `pointer` to navigate. Pointers use slash-separated UTF-8 tokens, `~0` for tilde, `~1` for slash, and canonical decimal array indices. An empty pointer selects the root. Duplicate keys are preserved in order. Named lookup rejects ambiguous keys.
+- `StreamDeserializer::new(input, len)` validates UTF-8 for a complete buffer. Each `next(&mut doc)` reads one whitespace-separated value, returning `Ok(false)` at EOF. `byte_offset()` includes consumed whitespace. After an error the cursor stops. Incremental network reads and mutable value editing are outside this API.
 
-Escaped Unicode, including UTF-16 surrogate pairs, and raw UTF-8 decode to the same bytes. Encoding preserves values and list nesting. Whitespace and escape spelling can change.
+## Typed values and output
+
+`from_slice(input, len, &mut doc)` and its alias `from_str` decode any `ravel::Deserialize` type. The typed result owns its data. `from_value` and `to_value` convert between a document and a typed value. The [compiled examples](tests/general.rt) include nested tuples, optional fields and tagged results.
+
+Call `to_writer(&value, output)` or `to_writer_pretty` on any `ravel::Serialize` type, including a borrowed subtree. The aliases `to_string` and `to_string_pretty` use the same borrowed UTF-8 output arrays. Read only the first `n` bytes on `Ok(n)`. Discard partial output on error. Pretty output uses two spaces per level. `Serializer::new` and `Serializer::pretty` support direct event writes. Call `finish()` after writing one balanced value. A serializer uses one frame slot per output byte of capacity.
+
+## Compatibility helpers
+
+- `quote(input, len, output)` validates UTF-8 and writes a complete JSON string, including quotes.
+- `parse`, `write`, `decode` and `encode` retain the original `ravel::Object` and `Encode`/`Decode` API for [small records](tests/main.rt). Only these helpers limit objects to eight distinct fields, 128-byte keys or string values, signed 32-bit integers and integer lists with up to 64 nested bracket or integer tokens.
 
 ## Errors
 
-`Error` carries a `Kind` and a zero-based byte `offset`. The parser checks the input bounds and UTF-8 before syntax. A truncated JSON token reports the end of the prefix, a duplicate field points to the second key, and a typed decoding error after parsing reports the end of the input. `Kind::Schema` preserves Ravel's typed cause. An output capacity error points to the first byte that did not fit.
+`Error` carries a `Kind` and a zero-based byte `offset` into the input, pointer or output. A truncated token points to EOF. A typed conversion error after parsing points to the end of the input. `Kind::Schema` preserves Ravel’s typed cause. An output capacity error points to the first byte that did not fit. Use `is_eof`, `is_data` and `is_syntax` to classify failures, or match `Kind::Capacity` separately.
 
 ## Reproduce the checks
 

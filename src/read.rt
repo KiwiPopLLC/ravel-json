@@ -1,4 +1,4 @@
-//! Iterative parser for one bounded Ravel object. Array nesting never
+//! Iterative parsing for typed records and dynamic trees. Nesting never
 //! consumes the machine stack. All offsets refer to the original input.
 use crate::{Error, Kind};
 use ravel::{List, Object, Text, Token, Value};
@@ -25,12 +25,12 @@ fn hex(b: u8) -> u32
 }
 
 // Only Unicode scalar values reach here. Return the new byte count.
-fn append(buf: &mut [u8; 128], len: usize, scalar: u32, at: usize) -> Result<usize, Error> {
+fn append<const B: usize>(buf: &mut [u8; B], len: usize, scalar: u32, at: usize) -> Result<usize, Error> {
     let width = if scalar <= 127 { 1usize }
         else if scalar <= 2047 { 2usize }
         else if scalar <= 65535 { 3usize }
         else { 4usize };
-    if width > 128 - len { return Err(Error { offset: at, kind: Kind::Capacity }); }
+    if width > B - len { return Err(Error { offset: at, kind: Kind::Capacity }); }
     if width == 1 {
         buf[len] = scalar as u8;
     } else {
@@ -120,26 +120,31 @@ impl<'a, const N: usize> Reader<'a, N> {
         Ok(scalar)
     }
 
-    fn string(&mut self) -> Result<Text, Error> {
+    fn string_into<const B: usize>(&mut self, bytes: &mut [u8; B]) -> Result<usize, Error> {
         if !self.eat(b'"') { return Err(self.error(Kind::Syntax)); }
-        let mut bytes = [0u8; 128];
         let mut len = 0usize;
         while !self.eat(b'"') {
             let at = self.pos;
             if self.eat(b'\\') {
                 let scalar = match self.escape() { Ok(v) => v, Err(e) => return Err(e) };
-                len = match append(&mut bytes, len, scalar, at) {
+                len = match append(bytes, len, scalar, at) {
                     Ok(next) => next, Err(e) => return Err(e),
                 };
             } else {
                 let b = self.peek();
                 if b < 32 { return Err(self.error(Kind::Syntax)); }
-                if len == 128 { return Err(self.error(Kind::Capacity)); }
+                if len == B { return Err(self.error(Kind::Capacity)); }
                 bytes[len] = b;
                 len += 1;
                 self.pos += 1;
             }
         }
+        Ok(len)
+    }
+
+    fn string(&mut self) -> Result<Text, Error> {
+        let mut bytes = [0u8; 128];
+        let len = match self.string_into(&mut bytes) { Ok(n) => n, Err(e) => return Err(e) };
         match Text::from_bytes(&bytes, len) {
             Ok(t) => Ok(t),
             Err(e) => Err(Error { offset: self.pos - 1, kind: Kind::Schema(e) }),
@@ -251,6 +256,181 @@ pub fn parse<const N: usize>(input: &[u8; N], len: usize) -> Result<Object, Erro
 pub fn decode<T: ravel::Decode, const N: usize>(input: &[u8; N], len: usize) -> Result<T, Error> {
     let object = match parse(input, len) { Ok(obj) => obj, Err(e) => return Err(e) };
     match T::decode(&object) {
+        Ok(v) => Ok(v),
+        Err(e) => Err(Error { offset: len, kind: Kind::Schema(e) }),
+    }
+}
+
+use ravel::{Document, Serializer, Deserialize};
+
+fn model(error: ravel::Error, offset: usize) -> Error {
+    match error {
+        ravel::Error::Capacity => Error { offset, kind: Kind::Capacity },
+        _ => Error { offset, kind: Kind::Schema(error) },
+    }
+}
+
+impl<'a, const N: usize> Reader<'a, N> {
+    fn literal<const K: usize>(&mut self, expected: &[u8; K]) -> Result<(), Error> {
+        let mut i = 0usize;
+        while i < K {
+            if !self.eat(expected[i]) { return Err(self.error(Kind::Syntax)); }
+            i += 1;
+        }
+        Ok(())
+    }
+
+    fn scalar<const B: usize, S: Serializer>(&mut self, buf: &mut [u8; B], out: &mut S) -> Result<(), Error> {
+        let at = self.pos;
+        let step = match self.peek() {
+            b'"' => {
+                let n = match self.string_into(buf) { Ok(n) => n, Err(e) => return Err(e) };
+                out.serialize_str(buf, n)
+            }
+            b'n' => {
+                if let Err(e) = self.literal(b"null") { return Err(e); }
+                out.serialize_unit()
+            }
+            b't' => {
+                if let Err(e) = self.literal(b"true") { return Err(e); }
+                out.serialize_bool(true)
+            }
+            b'f' => {
+                if let Err(e) = self.literal(b"false") { return Err(e); }
+                out.serialize_bool(false)
+            }
+            b => {
+                if b != b'-' && !digit(b) { return Err(self.error(Kind::Syntax)); }
+                let end = match ravel::number_end(self.input, at, self.len) {
+                    Ok(i) => i,
+                    Err(i) => {
+                        self.pos = i;
+                        return Err(self.error(Kind::Number));
+                    }
+                };
+                if end - at > B { return Err(Error { offset: at + B, kind: Kind::Capacity }); }
+                while self.pos < end {
+                    buf[self.pos - at] = self.input[self.pos];
+                    self.pos += 1;
+                }
+                out.serialize_number(buf, end - at)
+            }
+        };
+        match step { Ok(()) => Ok(()), Err(e) => Err(model(e, at)) }
+    }
+
+    // Each open frame needs one bit of state: object or array. A close
+    // immediately after opening denotes an empty container. After a comma
+    // the next key or value is mandatory.
+    fn tree<const E: usize, const B: usize>(&mut self, out: &mut Document<E, B>) -> Result<(), Error> {
+        let mut object = [false; E];
+        let mut depth = 0usize;
+        let mut done = false;
+        let mut buf = [0u8; B];
+        loop {
+            self.space();
+            if done {
+                if depth == 0 { return Ok(()); }
+                let end = if object[depth - 1] { b'}' } else { b']' };
+                if self.eat(end) {
+                    if let Err(e) = out.end() { return Err(model(e, self.pos - 1)); }
+                    depth -= 1;
+                    if depth == 0 { return Ok(()); }
+                    continue;
+                }
+                if !self.eat(b',') { return Err(self.error(Kind::Syntax)); }
+                self.space();
+            }
+            if depth != 0 && object[depth - 1] {
+                let key_at = self.pos;
+                let len = match self.string_into(&mut buf) { Ok(n) => n, Err(e) => return Err(e) };
+                if let Err(e) = out.serialize_str(&buf, len) { return Err(model(e, key_at)); }
+                self.space();
+                if !self.eat(b':') { return Err(self.error(Kind::Syntax)); }
+                self.space();
+            }
+            let at = self.pos;
+            if self.peek() == b'{' || self.peek() == b'[' {
+                if depth == E { return Err(self.error(Kind::Capacity)); }
+                let map = self.peek() == b'{';
+                self.pos += 1;
+                let open = if map { out.serialize_map() } else { out.serialize_seq() };
+                if let Err(e) = open { return Err(model(e, at)); }
+                object[depth] = map;
+                depth += 1;
+                self.space();
+                let end = if map { b'}' } else { b']' };
+                done = self.peek() == end;
+            } else {
+                if let Err(e) = self.scalar(&mut buf, out) { return Err(e); }
+                done = true;
+                if depth == 0 { return Ok(()); }
+            }
+        }
+    }
+}
+
+/// Consecutive whitespace-separated JSON values in one borrowed input.
+/// On failure the cursor stops and no partial document is exposed.
+pub struct StreamDeserializer<'a, const N: usize> {
+    reader: Reader<'a, N>,
+    failed: bool,
+}
+
+impl<'a, const N: usize> StreamDeserializer<'a, N> {
+    pub fn new(input: &'a [u8; N], len: usize) -> Result<Self, Error> {
+        if len > N { return Err(Error { offset: N, kind: Kind::Capacity }); }
+        let at = ravel::utf8_error(input, len);
+        if at != len { return Err(Error { offset: at, kind: Kind::InvalidUtf8 }); }
+        Ok(StreamDeserializer { reader: Reader { input, len, pos: 0 }, failed: false })
+    }
+
+    pub fn byte_offset(&self) -> usize { self.reader.pos }
+
+    pub fn next<const E: usize, const B: usize>(&mut self, out: &mut Document<E, B>) -> Result<bool, Error> {
+        out.clear();
+        if self.failed { return Ok(false); }
+        self.reader.space();
+        if self.reader.pos == self.reader.len { return Ok(false); }
+        if let Err(e) = self.reader.tree(out) {
+            self.failed = true;
+            out.clear();
+            return Err(e);
+        }
+        let end = self.reader.pos;
+        self.reader.space();
+        if end != self.reader.len && end == self.reader.pos {
+            self.failed = true;
+            out.clear();
+            return Err(self.reader.error(Kind::Syntax));
+        }
+        Ok(true)
+    }
+}
+
+/// Parse exactly one value. Clear the output on every error.
+pub fn parse_value<const N: usize, const E: usize, const B: usize>(
+    input: &[u8; N], len: usize, output: &mut Document<E, B>,
+) -> Result<(), Error> {
+    output.clear();
+    let mut stream = match StreamDeserializer::new(input, len) { Ok(v) => v, Err(e) => return Err(e) };
+    match stream.next(output) {
+        Err(e) => return Err(e),
+        Ok(false) => return Err(Error { offset: len, kind: Kind::UnexpectedEnd }),
+        Ok(true) => {}
+    }
+    if stream.byte_offset() != len {
+        output.clear();
+        return Err(Error { offset: stream.byte_offset(), kind: Kind::Syntax });
+    }
+    Ok(())
+}
+
+pub fn from_slice<T: Deserialize, const N: usize, const E: usize, const B: usize>(
+    input: &[u8; N], len: usize, scratch: &mut Document<E, B>,
+) -> Result<T, Error> {
+    if let Err(e) = parse_value(input, len, scratch) { return Err(e); }
+    match ravel::from_value(scratch) {
         Ok(v) => Ok(v),
         Err(e) => Err(Error { offset: len, kind: Kind::Schema(e) }),
     }

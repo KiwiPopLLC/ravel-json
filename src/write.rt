@@ -23,24 +23,27 @@ impl<'a, const M: usize> Writer<'a, M> {
         self.used += 1;
     }
 
+    fn escaped(&mut self, b: u8) {
+        if b == b'"' || b == b'\\' {
+            self.byte(b'\\');
+            self.byte(b);
+        } else if b < 32 {
+            self.byte(b'\\');
+            self.byte(b'u');
+            self.byte(b'0');
+            self.byte(b'0');
+            self.byte(hex(b / 16));
+            self.byte(hex(b % 16));
+        } else {
+            self.byte(b);
+        }
+    }
+
     fn quoted<const N: usize>(&mut self, input: &[u8; N], len: usize) {
         self.byte(b'"');
         let mut i = 0usize;
         while i < len {
-            let b = input[i];
-            if b == b'"' || b == b'\\' {
-                self.byte(b'\\');
-                self.byte(b);
-            } else if b < 32 {
-                self.byte(b'\\');
-                self.byte(b'u');
-                self.byte(b'0');
-                self.byte(b'0');
-                self.byte(hex(b / 16));
-                self.byte(hex(b % 16));
-            } else {
-                self.byte(b);
-            }
+            self.escaped(input[i]);
             i += 1;
         }
         self.byte(b'"');
@@ -151,4 +154,163 @@ pub fn encode<T: ravel::Encode, const M: usize>(value: &T, output: &mut [u8; M])
         Ok(map) => write(&map, output),
         Err(e) => Err(Error { offset: 0, kind: Kind::Schema(e) }),
     }
+}
+
+#[derive(Copy)]
+enum Frame { ArrayStart, ArrayNext, ObjectStart, ObjectNext, Value }
+
+/// A direct serializer. Every open frame accounts for at least one
+/// output byte, so M bounds both the encoded size and nesting depth.
+pub struct Serializer<'a, const M: usize> {
+    out: Writer<'a, M>,
+    frames: [Frame; M],
+    depth: usize,
+    root: bool,
+    pretty: bool,
+}
+
+impl<'a, const M: usize> Serializer<'a, M> {
+    pub fn new(output: &'a mut [u8; M]) -> Self {
+        Serializer {
+            out: Writer { buffer: output, used: 0, full: false },
+            frames: [Frame::ArrayStart; M],
+            depth: 0, root: false, pretty: false,
+        }
+    }
+
+    pub fn pretty(output: &'a mut [u8; M]) -> Self {
+        let mut serializer = Serializer::new(output);
+        serializer.pretty = true;
+        serializer
+    }
+
+    fn line(&mut self) {
+        if self.pretty {
+            self.out.byte(10);
+            let mut i = 0usize;
+            while i < self.depth && !self.out.full {
+                self.out.byte(b' ');
+                self.out.byte(b' ');
+                i += 1;
+            }
+        }
+    }
+
+    fn check(&self) -> Result<(), ravel::Error> {
+        if self.out.full { Err(ravel::Error::Capacity) } else { Ok(()) }
+    }
+
+    // Enforce one root, balanced containers and string-only object keys.
+    fn prefix(&mut self, string: bool) -> Result<(), ravel::Error> {
+        if self.depth == 0 {
+            if self.root { return Err(ravel::Error::Trailing); }
+            self.root = true;
+            return Ok(());
+        }
+        let i = self.depth - 1;
+        let frame = self.frames[i];
+        match frame {
+            Frame::ObjectStart | Frame::ObjectNext => {
+                if !string { return Err(ravel::Error::TypeMismatch); }
+                if let Frame::ObjectNext = frame { self.out.byte(b','); }
+                self.line();
+                self.frames[i] = Frame::Value;
+            }
+            Frame::Value => {
+                self.out.byte(b':');
+                if self.pretty { self.out.byte(b' '); }
+                self.frames[i] = Frame::ObjectNext;
+            }
+            Frame::ArrayStart | Frame::ArrayNext => {
+                if let Frame::ArrayNext = frame { self.out.byte(b','); }
+                self.line();
+                self.frames[i] = Frame::ArrayNext;
+            }
+        }
+        self.check()
+    }
+
+    fn open(&mut self, frame: Frame, byte: u8) -> Result<(), ravel::Error> {
+        if self.depth == M { return Err(ravel::Error::Capacity); }
+        if let Err(e) = self.prefix(false) { return Err(e); }
+        self.frames[self.depth] = frame;
+        self.depth += 1;
+        self.out.byte(byte);
+        self.check()
+    }
+
+    fn raw<const N: usize>(&mut self, token: &[u8; N], len: usize) -> Result<(), ravel::Error> {
+        if let Err(e) = self.prefix(false) { return Err(e); }
+        let mut i = 0usize;
+        while i < len && !self.out.full {
+            self.out.byte(token[i]);
+            i += 1;
+        }
+        self.check()
+    }
+
+    pub fn finish(self) -> Result<usize, Error> {
+        if !self.root || self.depth != 0 {
+            return Err(Error { offset: self.out.used, kind: Kind::Schema(ravel::Error::Unbalanced) });
+        }
+        self.out.finish()
+    }
+}
+
+impl<'a, const M: usize> ravel::Serializer for Serializer<'a, M> {
+    fn serialize_unit(&mut self) -> Result<(), ravel::Error> { self.raw(b"null", 4) }
+
+    fn serialize_bool(&mut self, value: bool) -> Result<(), ravel::Error> {
+        if value { self.raw(b"true", 4) } else { self.raw(b"false", 5) }
+    }
+
+    fn serialize_str<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), ravel::Error> {
+        if len > N { return Err(ravel::Error::Capacity); }
+        let at = ravel::utf8_error(bytes, len);
+        if at != len { return Err(ravel::Error::InvalidUtf8(at)); }
+        if let Err(e) = self.prefix(true) { return Err(e); }
+        self.out.quoted(bytes, len);
+        self.check()
+    }
+
+    fn serialize_number<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), ravel::Error> {
+        match ravel::number_end(bytes, 0, len) {
+            Ok(n) => if n != len { return Err(ravel::Error::Number); },
+            Err(_) => return Err(ravel::Error::Number),
+        }
+        self.raw(bytes, len)
+    }
+
+    fn serialize_seq(&mut self) -> Result<(), ravel::Error> { self.open(Frame::ArrayStart, b'[') }
+    fn serialize_map(&mut self) -> Result<(), ravel::Error> { self.open(Frame::ObjectStart, b'{') }
+
+    fn end(&mut self) -> Result<(), ravel::Error> {
+        if self.depth == 0 { return Err(ravel::Error::Unbalanced); }
+        let top = self.frames[self.depth - 1];
+        if let Frame::Value = top { return Err(ravel::Error::Unbalanced); }
+        self.depth -= 1;
+        match top { Frame::ArrayNext | Frame::ObjectNext => self.line(), _ => {} }
+        match top {
+            Frame::ObjectStart | Frame::ObjectNext => self.out.byte(b'}'),
+            _ => self.out.byte(b']'),
+        }
+        self.check()
+    }
+}
+
+fn render<T: ravel::Serialize, const M: usize>(value: &T, output: &mut [u8; M], pretty: bool) -> Result<usize, Error> {
+    let mut s = if pretty { Serializer::pretty(output) } else { Serializer::new(output) };
+    match value.serialize(&mut s) {
+        Ok(()) => s.finish(),
+        Err(ravel::Error::Capacity) => Err(Error { offset: s.out.used, kind: Kind::Capacity }),
+        Err(e) => Err(Error { offset: s.out.used, kind: Kind::Schema(e) }),
+    }
+}
+
+pub fn to_writer<T: ravel::Serialize, const M: usize>(value: &T, output: &mut [u8; M]) -> Result<usize, Error> {
+    render(value, output, false)
+}
+
+pub fn to_writer_pretty<T: ravel::Serialize, const M: usize>(value: &T, output: &mut [u8; M]) -> Result<usize, Error> {
+    render(value, output, true)
 }

@@ -1,0 +1,66 @@
+//! RFC 6901 pointers expressed as UTF-8. Each lookup borrows the
+//! original document. Object names are decoded into a reusable buffer.
+use crate::{Value, Error, Kind};
+use ravel::Deserializer;
+
+fn index<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> Result<usize, Error> {
+    if start == end || (end - start > 1 && bytes[start] == b'0') {
+        return Err(Error { offset: start, kind: Kind::Syntax });
+    }
+    let mut result = 0usize;
+    let mut i = start;
+    while i < end {
+        let b = bytes[i];
+        if b < b'0' || b > b'9' { return Err(Error { offset: i, kind: Kind::Syntax }); }
+        let digit = (b - b'0') as usize;
+        if result > (18446744073709551615usize - digit) / 10 {
+            return Err(Error { offset: i, kind: Kind::Number });
+        }
+        result = result * 10 + digit;
+        i += 1;
+    }
+    Ok(result)
+}
+
+pub fn pointer<'a, const E: usize, const B: usize, const N: usize>(
+    root: &Value<'a, E, B>, path: &[u8; N], len: usize,
+) -> Result<Value<'a, E, B>, Error> {
+    if len > N { return Err(Error { offset: N, kind: Kind::Capacity }); }
+    let at = ravel::utf8_error(path, len);
+    if at != len { return Err(Error { offset: at, kind: Kind::InvalidUtf8 }); }
+    let mut value = *root;
+    let mut key = [0u8; N];
+    let mut i = 0usize;
+    while i < len {
+        if path[i] != b'/' { return Err(Error { offset: i, kind: Kind::Syntax }); }
+        i += 1;
+        let start = i;
+        let mut n = 0usize;
+        while i < len && path[i] != b'/' {
+            if path[i] == b'~' {
+                i += 1;
+                if i == len { return Err(Error { offset: i, kind: Kind::Escape }); }
+                key[n] = match path[i] {
+                    b'0' => b'~',
+                    b'1' => b'/',
+                    _ => return Err(Error { offset: i, kind: Kind::Escape }),
+                };
+            } else {
+                key[n] = path[i];
+            }
+            i += 1;
+            n += 1;
+        }
+        let found = if value.is_array() {
+            let position = match index(path, start, i) { Ok(v) => v, Err(e) => return Err(e) };
+            value.get_index(position)
+        } else {
+            value.get(&key, n)
+        };
+        value = match found {
+            Ok(v) => v,
+            Err(e) => return Err(Error { offset: start, kind: Kind::Schema(e) }),
+        };
+    }
+    Ok(value)
+}
