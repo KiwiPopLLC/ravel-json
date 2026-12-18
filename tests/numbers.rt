@@ -1,0 +1,56 @@
+use ravel::{Serialize, Deserialize, Deserializer};
+use ravel_json::{Document, Number, from_slice, to_writer, to_value, from_value};
+
+#[derive(Serialize, Deserialize)]
+struct Sample { id: u128, delta: i128, x: f32, y: f64 }
+
+fn same<const N: usize>(data: &[u8; 200], len: usize, want: &[u8; N]) -> bool {
+    if len != N { return false; }
+    let mut i = 0usize;
+    while i < len { if data[i] != want[i] { return false; } i += 1; }
+    true
+}
+
+pub fn run() -> u8 {
+    let value = Sample {
+        id: 340282366920938463463374607431768211455,
+        delta: -170141183460469231731687303715884105727 - 1,
+        x: 0.1f32,
+        y: f64::from_bits(1),
+    };
+    let mut buf = [0u8; 200];
+    let n = match to_writer(&value, &mut buf) { Ok(n) => n, _ => return 151 };
+    if !same(&buf, n, b"{\"id\":340282366920938463463374607431768211455,\"delta\":-170141183460469231731687303715884105728,\"x\":0.1,\"y\":5e-324}") {
+        return 152;
+    }
+    let mut doc = Document::<16, 180>::new();
+    let back: Sample = match from_slice(&buf, n, &mut doc) { Ok(s) => s, _ => return 153 };
+    if back.id != value.id || back.delta != value.delta || back.x != value.x || back.y.to_bits() != 1 {
+        return 154;
+    }
+    let signed = f64::from_bits(9223372036854775808);
+    let exceptional = (f32::from_bits(2143289344), f64::from_bits(9218868437227405312),
+                       f32::from_bits(4286578688), signed);
+    let n = match to_writer(&exceptional, &mut buf) { Ok(n) => n, _ => return 155 };
+    if !same(&buf, n, b"[null,null,null,-0.0]") { return 156; }
+    if let Err(_) = to_value(&exceptional, &mut doc) { return 157; }
+    let root = match doc.root() { Ok(v) => v, _ => return 158 };
+    let mut i = 0usize;
+    while i < 3 {
+        match root.get_index(i) { Ok(v) => if !v.is_null() { return 159; }, _ => return 160 }
+        i += 1;
+    }
+    let n = match to_writer(&root, &mut buf) { Ok(n) => n, _ => return 161 };
+    if !same(&buf, n, b"[null,null,null,-0.0]") { return 162; }
+    if let Err(_) = to_value(&value, &mut doc) { return 163; }
+    let restored: Sample = match from_value(&doc) { Ok(s) => s, _ => return 164 };
+    if restored.y.to_bits() != 1 || restored.delta != value.delta { return 165; }
+    let overflow: Result<f32, ravel_json::Error> = from_slice(b"1e99", 4, &mut doc);
+    match overflow { Err(e) => if !e.is_data() { return 166; }, _ => return 167 }
+    let number = match Number::from_f64(1.25f64) { Ok(n) => n, _ => return 168 };
+    match number.as_f64() { Ok(v) => if v != 1.25f64 { return 169; }, _ => return 170 }
+    let mut tiny = Document::<3, 1>::new();
+    if let Ok(_) = to_value(&value, &mut tiny) { return 171; }
+    if tiny.complete() { return 172; }
+    0
+}
