@@ -1,0 +1,46 @@
+use ravel::{Serialize, Deserialize};
+use ravel_json::{Error, Kind, Document, from_slice, to_writer};
+
+#[derive(Serialize, Deserialize)]
+enum State { Active, Paused }
+
+#[derive(Serialize, Deserialize)]
+struct Item { id: u64, state: State }
+
+ravel::record! {
+    struct Client {
+        #[ravel(rename = "currentItem")]
+        item: Item,
+        #[ravel(default = true)]
+        enabled: bool,
+        #[ravel(rename = "runCount", default = 3)]
+        count: u8,
+        #[ravel(skip = 7)]
+        cache: u32,
+    }
+}
+
+pub fn test() -> u8 {
+    let mut doc = Document::<64, 256>::new();
+    let mut input = [0u8; 256];
+    let mut output = [0u8; 256];
+    let n = super::load(b"{\"currentItem\":{\"id\":42,\"state\":\"Paused\"},\"cache\":999}", &mut input);
+    let client: Client = match from_slice(&input, n, &mut doc) { Ok(v) => v, Err(_) => return 105 };
+    if client.item.id != 42 || !client.enabled || client.count != 3 || client.cache != 7 { return 106; }
+    match &client.item.state { State::Paused => {}, _ => return 107 }
+    let m = match to_writer(&client, &mut output) { Ok(n) => n, Err(_) => return 108 };
+    let expected = super::load(b"{\"currentItem\":{\"id\":42,\"state\":\"Paused\"},\"enabled\":true,\"runCount\":3}", &mut input);
+    if m != expected { return 109; }
+    let mut i = 0usize;
+    while i < m {
+        if output[i] != input[i] { return 110; }
+        i += 1;
+    }
+    let n = super::load(b"{\"currentItem\":{\"id\":1,\"state\":\"Active\"},\"runCount\":null}", &mut input);
+    let invalid: Result<Client, Error> = from_slice(&input, n, &mut doc);
+    match invalid { Err(Error { kind: Kind::Schema(ravel::Error::TypeMismatch), .. }) => {}, _ => return 111 }
+    let k = super::load(b"{\"item\":{\"id\":1,\"state\":\"Active\"}}", &mut input);
+    let missing: Result<Client, Error> = from_slice(&input, k, &mut doc);
+    match missing { Err(Error { kind: Kind::Schema(ravel::Error::MissingKey), .. }) => {}, _ => return 112 }
+    0
+}
