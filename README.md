@@ -22,13 +22,41 @@ fn active() -> bool {
 
 - `Document<E, B>` owns a tree. Allow one event per scalar or key and two per container, plus `B` bytes total for decoded strings, keys and number tokens. Parsing and serialization use iterative traversal. The parser needs an additional `E` flags and `B` scratch bytes. Size the arrays for the stack.
 - `Value` is a borrowed view into a complete document. Use `get`, `get_index`, `children` or `pointer` to navigate. Pointers use slash-separated UTF-8 tokens, `~0` for tilde, `~1` for slash, and canonical decimal array indices. An empty pointer selects the root. Duplicate keys are preserved in order. Named lookup rejects ambiguous keys.
-- `StreamDeserializer::new(input, len)` validates UTF-8 for a complete buffer. Each `next(&mut doc)` reads one whitespace-separated value, returning `Ok(false)` at EOF. `byte_offset()` includes consumed whitespace. After an error the cursor stops. Incremental network reads and mutable value editing are outside this API.
+- `StreamDeserializer::new(input, len)` validates UTF-8 for a complete buffer. Each `next(&mut doc)` reads one whitespace-separated value, returning `Ok(false)` at EOF. `byte_offset()` includes consumed whitespace. Use `next_as` for typed reads and `next_raw` for a borrowed fragment. After a typed mismatch you can continue from the next value. A syntax or capacity error stops the cursor.
+
+## Build and edit
+
+```rust
+use ravel_json::{Document, json, replace};
+
+fn example() -> bool {
+    let mut doc = Document::<32, 128>::new();
+    let mut edited = Document::<32, 128>::new();
+    let id = 15u32;
+    let root = match json!(&mut doc, {
+        "name": "Kiwi",
+        "items": [true, null, 42, 3.125, id, (id + 2)],
+    }) { Ok(v) => v, Err(_) => return false };
+    match replace(&root, b"/items/1", 8, &(-8i32), &mut edited) {
+        Ok(()) => true,
+        Err(_) => false,
+    }
+}
+```
+
+`json!` accepts nested arrays and objects, string keys, JSON literal tokens, identifiers and parenthesized serializable expressions. Use parentheses for signed or typed expressions. Each literal token has 256 bytes of scratch space. The result borrows the supplied document.
+
+[Pointer edits](tests/edit.rt) build a new document in caller storage. The source stays available, and errors clear the destination. `replace` requires an existing member. `add` inserts before an array index, appends at `/-`, or writes an object member. It replaces an existing key and requires the parent to exist. `remove` deletes an existing member. Only `add` and `replace` accept an empty path to replace the root. These operations keep sibling order and reject ambiguous duplicate keys.
 
 ## Typed values and output
 
 `from_slice(input, len, &mut doc)` and its alias `from_str` decode any `ravel::Deserialize` type. The typed result owns its data. `from_value` and `to_value` convert between a document and a typed value. The [compiled examples](tests/general.rt) include nested tuples, optional fields and tagged results. The [derived client example](tests/derive.rt) combines `#[derive(Serialize, Deserialize)]` with `ravel::record!` for field renaming, missing defaults and skipped local state.
 
 Call `to_writer(&value, output)` or `to_writer_pretty` on any `ravel::Serialize` type, including a borrowed subtree. The aliases `to_string` and `to_string_pretty` use the same borrowed UTF-8 output arrays. Read only the first `n` bytes on `Ok(n)`. Discard partial output on error. Pretty output uses two spaces per level. `Serializer::new` and `Serializer::pretty` support direct event writes. Call `finish()` after writing one balanced value. A serializer uses one frame slot per output byte of capacity.
+
+## Preserve raw JSON
+
+`from_raw` validates a complete input with a scratch document and returns a `RawValue` borrowing the original bytes. `to_raw_value` borrows a newly serialized output buffer. Use `copy_to` or `Serializer::raw_value` to preserve internal whitespace and escape spelling while excluding surrounding whitespace. [The stream tests](tests/streams.rt) read a raw fragment, reuse the scratch document for typed values and embed the original fragment in an array.
 
 ## Compatibility helpers
 
@@ -37,24 +65,23 @@ Call `to_writer(&value, output)` or `to_writer_pretty` on any `ravel::Serialize`
 
 ## Errors
 
-`Error` carries a `Kind` and a zero-based byte `offset` into the input, pointer or output. A truncated token points to EOF. A typed conversion error after parsing points to the end of the input. `Kind::Schema` preserves Ravel’s typed cause. An output capacity error points to the first byte that did not fit. Use `is_eof`, `is_data` and `is_syntax` to classify failures, or match `Kind::Capacity` separately.
+`Error` carries a `Kind` and a zero-based byte `offset` into the input, pointer or output. A truncated token points to EOF. A typed conversion error after parsing points to the end of the input. `Kind::Schema` preserves Ravel’s typed cause. An output capacity error points to the first byte that did not fit. Use `classify()` for the category or `location(input, len)` for one-based lines and byte columns. For typed stream reads a schema error points to the next cursor position.
 
-## Reproduce the checks
+## Build and test
 
-Use Linux, Rustup, Git, Bash, GNU utilities, Python 3 and a C toolchain.
-Keep [Ravel](https://github.com/KiwiPopLLC/ravel) in a sibling checkout named `ravel`. On ARM Linux install x86-64 QEMU user mode.
-Use paths without whitespace. From this checkout, set up the sibling
-Rattle tree once, then run the checks.
+All executable source, including the tests, is Rattle. The [crates](crates)
+file lists crate roots and their dependencies in the format read by the
+[pinned Rattle Stage 0 compiler](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/reference/stage0).
+Keep a sibling `ravel` checkout for the serializer traits and bootstrap core.
 
-```bash
-git clone https://github.com/anthropics/rattle.git ../rattle
-git -C ../rattle checkout --detach 3237c1496bb7566637d2bacf51c67d8c984d4e56
-rustup toolchain install nightly-2026-08-15 --profile minimal
-(cd ../rattle/antt && cargo +nightly-2026-08-15 build --locked --release -p antt \
-  --config profile.release.lto=false --config profile.release.codegen-units=16)
-bash tools/test.sh ../rattle
-```
+Build AnTT for that revision. Set `ANTT` to its absolute executable path
+and `X86_MODEL` to the checkout’s `x86-model` directory. Use paths without
+spaces and a fresh `WORK` directory for each build. Point `SKIPPED` and
+`UNCOMPILED` at an empty file so unsupported items fail the build.
 
-The tests execute x86-64 Linux programs produced by Rattle Stage 0 with a
-minimal bootstrap core. Stage 0 uses `--unproved` and does not verify source
-contracts or borrows. Restrict this experiment to trusted local inputs.
+From the repository root, invoke the compiler as
+`stage0.sh --unproved crates ./test-app`. Check that the compiler reports
+`skipped`, `uncompiled` and `stubs` are empty. Run `./test-app` on x86-64
+Linux or `qemu-x86_64 -cpu max ./test-app` on ARM Linux. A zero exit
+status means the tests passed. Stage 0 does not verify source contracts
+or borrowing. Use trusted local fixtures only.

@@ -1,0 +1,64 @@
+use ravel_json::{Document, to_writer, json, add, replace, remove, Kind};
+
+fn same<const N: usize>(doc: &Document<48, 128>, expected: &[u8; N]) -> bool {
+    let root = match doc.root() { Ok(v) => v, Err(_) => return false };
+    let mut buf = [0u8; 256];
+    let len = match to_writer(&root, &mut buf) { Ok(n) => n, Err(_) => return false };
+    if len != N { return false; }
+    let mut i = 0usize;
+    while i < len {
+        if buf[i] != expected[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn test() -> u8 {
+    let mut doc = Document::<48, 128>::new();
+    let mut out = Document::<48, 128>::new();
+    let id = 15u32;
+    let root = match json!(&mut doc, {
+        "name": "Kiwi",
+        "items": [true, null, 42, 3.125, id, (id + 2)],
+        "extra": {"a/b": false},
+    }) { Ok(v) => v, Err(_) => return 113 };
+    if !same(&doc, b"{\"name\":\"Kiwi\",\"items\":[true,null,42,3.125,15,17],\"extra\":{\"a/b\":false}}") {
+        return 114;
+    }
+    if let Err(_) = replace(&root, b"/items/1", 8, &(-8i32), &mut out) { return 115; }
+    if !same(&out, b"{\"name\":\"Kiwi\",\"items\":[true,-8,42,3.125,15,17],\"extra\":{\"a/b\":false}}") {
+        return 116;
+    }
+    if let Err(_) = add(&root, b"/items/2", 8, &true, &mut out) { return 117; }
+    if !same(&out, b"{\"name\":\"Kiwi\",\"items\":[true,null,true,42,3.125,15,17],\"extra\":{\"a/b\":false}}") {
+        return 118;
+    }
+    if let Err(_) = remove(&root, b"/extra/a~1b", 11, &mut out) { return 119; }
+    if !same(&out, b"{\"name\":\"Kiwi\",\"items\":[true,null,42,3.125,15,17],\"extra\":{}}") { return 120; }
+    if let Err(_) = add(&root, b"/extra/n", 8, &[true, false], &mut out) { return 121; }
+    if !same(&out, b"{\"name\":\"Kiwi\",\"items\":[true,null,42,3.125,15,17],\"extra\":{\"a/b\":false,\"n\":[true,false]}}") {
+        return 122;
+    }
+    if let Err(_) = add(&root, b"/items/-", 8, &(), &mut out) { return 123; }
+    if !same(&out, b"{\"name\":\"Kiwi\",\"items\":[true,null,42,3.125,15,17,null],\"extra\":{\"a/b\":false}}") {
+        return 124;
+    }
+    if let Ok(_) = replace(&root, b"/missing", 8, &(), &mut out) { return 125; }
+    if out.complete() { return 126; }
+    if let Ok(_) = add(&root, b"/items/9", 8, &(), &mut out) { return 127; }
+    if let Ok(_) = remove(&root, b"/items/-", 8, &mut out) { return 128; }
+    let mut tiny = Document::<2, 5>::new();
+    match replace(&root, b"/name", 5, &(), &mut tiny) {
+        Err(e) => match e.kind { Kind::Capacity => {}, _ => return 129 },
+        _ => return 130,
+    }
+    if tiny.complete() { return 131; }
+    if let Ok(_) = json!(&mut tiny, [1, 2]) { return 132; }
+    if tiny.complete() { return 133; }
+    if let Err(_) = replace(&root, b"", 0, &true, &mut out) { return 134; }
+    if !same(&out, b"true") { return 135; }
+    if let Ok(_) = remove(&root, b"", 0, &mut out) { return 136; }
+    if let Err(_) = json!(&mut out, ["a/b", "a\nb", "a\"b"]) { return 161; }
+    if !same(&out, b"[\"a/b\",\"a\\u000ab\",\"a\\\"b\"]") { return 162; }
+    0
+}

@@ -1,0 +1,51 @@
+//! Validated views of an exact JSON fragment. Surrounding whitespace is
+//! excluded. Internal spacing, escape spelling and number tokens survive.
+use crate::{Document, Error, Kind, parse_value, to_writer};
+
+#[derive(Copy)]
+pub struct RawValue<'a, const N: usize> {
+    pub(crate) input: &'a [u8; N],
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
+fn whitespace(b: u8) -> bool { b == 32 || b == 9 || b == 10 || b == 13 }
+
+impl<'a, const N: usize> RawValue<'a, N> {
+    pub(crate) fn validated(input: &'a [u8; N], start: usize, end: usize) -> Self {
+        let mut i = start;
+        let mut j = end;
+        while i < j && whitespace(input[i]) { i += 1; }
+        while j > i && whitespace(input[j - 1]) { j -= 1; }
+        RawValue { input, start: i, end: j }
+    }
+
+    pub fn byte_offset(&self) -> usize { self.start }
+    pub fn len(&self) -> usize { self.end - self.start }
+
+    pub fn copy_to<const M: usize>(&self, output: &mut [u8; M]) -> Result<usize, Error> {
+        if self.len() > M { return Err(Error { offset: M, kind: Kind::Capacity }); }
+        let mut i = 0usize;
+        while i < self.len() {
+            output[i] = self.input[self.start + i];
+            i += 1;
+        }
+        Ok(self.len())
+    }
+}
+
+pub fn from_raw<'a, const N: usize, const E: usize, const B: usize>(
+    input: &'a [u8; N], len: usize, scratch: &mut Document<E, B>,
+) -> Result<RawValue<'a, N>, Error> {
+    if let Err(e) = parse_value(input, len, scratch) { return Err(e); }
+    Ok(RawValue::validated(input, 0, len))
+}
+
+pub fn to_raw_value<'a, T: ravel::Serialize, const M: usize>(
+    value: &T, output: &'a mut [u8; M],
+) -> Result<RawValue<'a, M>, Error> {
+    match to_writer(value, output) {
+        Ok(n) => Ok(RawValue::validated(output, 0, n)),
+        Err(e) => Err(e),
+    }
+}

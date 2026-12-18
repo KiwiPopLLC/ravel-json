@@ -1,0 +1,35 @@
+//! Locations are computed on demand so successful reads need no line table.
+use crate::{Error, Kind};
+
+pub enum Category { Eof, Syntax, Data, Capacity }
+pub struct Location { pub line: usize, pub column: usize }
+
+impl Error {
+    pub fn classify(&self) -> Category {
+        match self.kind {
+            Kind::UnexpectedEnd => Category::Eof,
+            Kind::Schema(_) => Category::Data,
+            Kind::Capacity => Category::Capacity,
+            _ => Category::Syntax,
+        }
+    }
+
+    /// One-based line and byte column at the original offset, including EOF.
+    pub fn location<const N: usize>(&self, input: &[u8; N], len: usize) -> Result<Location, Error> {
+        if len > N { return Err(Error { offset: N, kind: Kind::Capacity }); }
+        if self.offset > len { return Err(Error { offset: len, kind: Kind::Capacity }); }
+        let mut line = 1usize;
+        let mut column = 1usize;
+        let mut i = 0usize;
+        while i < self.offset {
+            if input[i] == 10 {
+                line += 1;
+                column = 1;
+            } else {
+                column += 1;
+            }
+            i += 1;
+        }
+        Ok(Location { line, column })
+    }
+}
