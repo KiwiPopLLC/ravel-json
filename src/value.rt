@@ -1,0 +1,50 @@
+//! JSON numeric policy shared by the streaming and document serializers.
+use ravel::{Document, Error, Serialize, Serializer};
+
+// Non-finite floats are null values. Decimal itself only represents finite
+// tokens, and a conversion failure for a finite input stays an error.
+pub(crate) fn single<S: Serializer>(out: &mut S, value: f32) -> Result<(), Error> {
+    if value.to_bits() & 2147483647 >= 2139095040 { return out.serialize_unit(); }
+    match crate::Number::from_f32(value) {
+        Ok(n) => out.serialize_number(n.bytes(), n.len()),
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) fn double<S: Serializer>(out: &mut S, value: f64) -> Result<(), Error> {
+    if value.to_bits() & 9223372036854775807 >= 9218868437227405312 { return out.serialize_unit(); }
+    match crate::Number::from_f64(value) {
+        Ok(n) => out.serialize_number(n.bytes(), n.len()),
+        Err(e) => Err(e),
+    }
+}
+
+struct Tree<'a, const E: usize, const B: usize> { doc: &'a mut Document<E, B> }
+
+impl<'a, const E: usize, const B: usize> Serializer for Tree<'a, E, B> {
+    fn serialize_f32(&mut self, v: f32) -> Result<(), Error> { single(self, v) }
+    fn serialize_f64(&mut self, v: f64) -> Result<(), Error> { double(self, v) }
+    fn serialize_unit(&mut self) -> Result<(), Error> { self.doc.serialize_unit() }
+    fn serialize_bool(&mut self, v: bool) -> Result<(), Error> { self.doc.serialize_bool(v) }
+    fn serialize_str<const N: usize>(&mut self, bytes: &[u8; N], n: usize) -> Result<(), Error> {
+        self.doc.serialize_str(bytes, n)
+    }
+    fn serialize_number<const N: usize>(&mut self, bytes: &[u8; N], n: usize) -> Result<(), Error> {
+        self.doc.serialize_number(bytes, n)
+    }
+    fn serialize_seq(&mut self) -> Result<(), Error> { self.doc.serialize_seq() }
+    fn serialize_map(&mut self) -> Result<(), Error> { self.doc.serialize_map() }
+    fn end(&mut self) -> Result<(), Error> { self.doc.end() }
+}
+
+pub fn to_value<T: Serialize, const E: usize, const B: usize>(
+    value: &T, output: &mut Document<E, B>,
+) -> Result<(), Error> {
+    output.clear();
+    if let Err(e) = value.serialize(&mut Tree { doc: output }) {
+        output.clear();
+        return Err(e);
+    }
+    if !output.complete() { output.clear(); return Err(Error::Unbalanced); }
+    Ok(())
+}

@@ -5,7 +5,9 @@ pub use read::from_slice as from_str;
 mod write;
 pub use write::{quote, write, encode, Serializer, to_writer, to_writer_pretty};
 pub use write::{to_writer as to_string, to_writer_pretty as to_string_pretty};
-pub use ravel::{Decimal as Number, Document, ValueRef as Value, Kind as ValueKind, from_value, to_value};
+pub use ravel::{Decimal as Number, Document, ValueRef as Value, Kind as ValueKind, from_value};
+mod value;
+pub use value::to_value;
 
 pub enum Kind {
     Io(isize),

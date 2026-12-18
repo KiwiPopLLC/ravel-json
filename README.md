@@ -18,7 +18,7 @@ fn active() -> bool {
 }
 ```
 
-`parse_value(input, len, &mut doc)` requires one complete value and clears the document on failure. It accepts null, booleans, decimal numbers, strings, mixed arrays and objects at any level. Raw UTF-8 and escaped Unicode, including paired UTF-16 surrogates, decode to the same bytes. Decimal spelling is preserved exactly, including fractions, exponents and integers wider than 64 bits. Integer accessors reject fractional tokens and overflow. There is no binary floating-point conversion.
+`parse_value(input, len, &mut doc)` requires one complete value and clears the document on failure. It accepts null, booleans, decimal numbers, strings, mixed arrays and objects at any level. Raw UTF-8 and escaped Unicode, including paired UTF-16 surrogates, decode to the same bytes. Decimal spelling is preserved exactly, including fractions, exponents and integers wider than 64 bits. Integer accessors reject fractional tokens and overflow. Read or write typed `i128`, `u128`, `f32` and `f64` values through the serialization traits.
 
 - `Document<E, B>` owns a tree. Allow one event per scalar or key and two per container, plus `B` bytes total for decoded strings, keys and number tokens. Parsing and serialization use iterative traversal. The parser needs an additional `E` flags and `B` scratch bytes. Size the arrays for the stack.
 - `Value` is a borrowed view into a complete document. Use `get`, `get_index`, `children` or `pointer` to navigate. Pointers use slash-separated UTF-8 tokens, `~0` for tilde, `~1` for slash, and canonical decimal array indices. An empty pointer selects the root. Duplicate keys are preserved in order. Named lookup rejects ambiguous keys.
@@ -60,6 +60,18 @@ Call `to_writer(&value, output)` or `to_writer_pretty` on any `ravel::Serialize`
 original token. Use `Number::from_str(b"3.140E-2")` or `value.as_number()`
 for exact data. Serialization writes a number token with its original spelling.
 Integer accessors and predicates check both range and integer syntax.
+`Number::from_i128` and `Number::from_u128` preserve the full native range.
+
+Use `Number::from_f32` or `Number::from_f64` for a finite floating-point
+value. Its decimal significand is the shortest that preserves the bits,
+including the sign of zero. `as_f32` and `as_f64` round directly to the
+requested precision. Overflow produces a data error during typed decoding.
+For exact spelling, construct a `Number` from the original token.
+
+`Number` rejects infinities and NaNs. The JSON serializers map non-finite
+float fields to `null` in both `to_writer` and `to_value`. Use a Ravel
+checkout with binary floating-point support. The [number tests](tests/numbers.rt)
+exercise derived records, document replay and special values.
 
 ```rattle
 use ravel_json::{Buffer, Error, Number, to_vec};

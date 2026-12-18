@@ -273,6 +273,14 @@ impl<'a, const M: usize> ravel::Serializer for Serializer<'a, M> {
         self.check()
     }
 
+    fn serialize_f32(&mut self, value: f32) -> Result<(), ravel::Error> {
+        crate::value::single(self, value)
+    }
+
+    fn serialize_f64(&mut self, value: f64) -> Result<(), ravel::Error> {
+        crate::value::double(self, value)
+    }
+
     fn serialize_number<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), ravel::Error> {
         match ravel::number_end(bytes, 0, len) {
             Ok(n) => if n != len { return Err(ravel::Error::Number); },
