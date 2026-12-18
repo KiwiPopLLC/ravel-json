@@ -1,0 +1,78 @@
+//! Bounded I/O with explicit ownership and no dependency on a specific runtime.
+use crate::{Document, Error, Kind};
+use ravel::{Deserialize, Serialize};
+
+pub trait Read {
+    /// Fill at most limit bytes from the start of dst. Zero means EOF.
+    fn read(&mut self, dst: &mut [u8; 256], limit: usize) -> Result<usize, isize>;
+}
+
+pub trait Write {
+    /// Write a prefix of src[offset..offset+len]. Return the accepted length.
+    fn write<const N: usize>(&mut self, src: &[u8; N], offset: usize, len: usize) -> Result<usize, isize>;
+}
+
+pub fn from_reader<T: Deserialize, R: Read, const N: usize, const E: usize, const B: usize>(
+    reader: &mut R, bytes: &mut [u8; N], scratch: &mut Document<E, B>,
+) -> Result<T, Error> {
+    scratch.clear();
+    let mut chunk = [0u8; 256];
+    let mut n = 0usize;
+    loop {
+        // One extra byte distinguishes a full buffer at EOF from overflow.
+        let limit = if n == N { 1 } else if N - n < 256 { N - n } else { 256 };
+        let count = match reader.read(&mut chunk, limit) {
+            Ok(count) => count,
+            Err(-4) => continue,
+            Err(code) => return Err(Error { offset: n, kind: Kind::Io(code) }),
+        };
+        if count > limit { return Err(Error { offset: n, kind: Kind::Io(-22) }); }
+        if count == 0 { break; }
+        if n == N { return Err(Error { offset: n, kind: Kind::Capacity }); }
+        let mut i = 0usize;
+        while i < count { bytes[n] = chunk[i]; n += 1; i += 1; }
+    }
+    crate::from_slice(bytes, n, scratch)
+}
+
+#[derive(Drop)]
+pub struct Buffer<const N: usize> { bytes: [u8; N], len: usize }
+
+impl<const N: usize> Buffer<N> {
+    pub fn len(&self) -> usize { self.len }
+    pub fn bytes(&self) -> &[u8; N] { &self.bytes }
+    pub fn into_parts(self) -> ([u8; N], usize) { (self.bytes, self.len) }
+
+    pub fn write_to<W: Write>(&self, writer: &mut W) -> Result<(), Error> {
+        let mut sent = 0usize;
+        while sent < self.len {
+            let left = self.len - sent;
+            match writer.write(&self.bytes, sent, left) {
+                Err(-4) => continue,
+                Err(code) => return Err(Error { offset: sent, kind: Kind::Io(code) }),
+                Ok(0) => return Err(Error { offset: sent, kind: Kind::Io(-32) }),
+                Ok(n) => {
+                    if n > left { return Err(Error { offset: sent, kind: Kind::Io(-22) }); }
+                    sent += n;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn to_vec<T: Serialize, const N: usize>(value: &T) -> Result<Buffer<N>, Error> {
+    let mut bytes = [0u8; N];
+    match crate::to_writer(value, &mut bytes) {
+        Ok(len) => Ok(Buffer { bytes, len }),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn to_vec_pretty<T: Serialize, const N: usize>(value: &T) -> Result<Buffer<N>, Error> {
+    let mut bytes = [0u8; N];
+    match crate::to_writer_pretty(value, &mut bytes) {
+        Ok(len) => Ok(Buffer { bytes, len }),
+        Err(e) => Err(e),
+    }
+}
