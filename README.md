@@ -4,7 +4,7 @@ A JSON adapter for [Ravel](https://github.com/KiwiPopLLC/ravel) in [Rattle](http
 
 ## Read any JSON value
 
-```rust
+```rattle
 use ravel::Deserializer;
 use ravel_json::{Document, parse_value, pointer};
 
@@ -26,7 +26,7 @@ fn active() -> bool {
 
 ## Build and edit
 
-```rust
+```rattle
 use ravel_json::{Document, json, replace};
 
 fn example() -> bool {
@@ -53,6 +53,35 @@ fn example() -> bool {
 `from_slice(input, len, &mut doc)` and its alias `from_str` decode any `ravel::Deserialize` type. The typed result owns its data. `from_value` and `to_value` convert between a document and a typed value. The [compiled examples](tests/general.rt) include nested tuples, optional fields and tagged results. The [derived client example](tests/derive.rt) combines `#[derive(Serialize, Deserialize)]` with `ravel::record!` for field renaming, missing defaults and skipped local state.
 
 Call `to_writer(&value, output)` or `to_writer_pretty` on any `ravel::Serialize` type, including a borrowed subtree. The aliases `to_string` and `to_string_pretty` use the same borrowed UTF-8 output arrays. Read only the first `n` bytes on `Ok(n)`. Discard partial output on error. Pretty output uses two spaces per level. `Serializer::new` and `Serializer::pretty` support direct event writes. Call `finish()` after writing one balanced value. A serializer uses one frame slot per output byte of capacity.
+
+## Owned numbers and buffered I/O
+
+`Number` is Ravel's owned decimal type. It stores up to 128 bytes of the
+original token. Use `Number::from_str(b"3.140E-2")` or `value.as_number()`
+for exact data. Serialization writes a number token with its original spelling.
+Integer accessors and predicates check both range and integer syntax.
+
+```rattle
+use ravel_json::{Buffer, Error, Number, to_vec};
+
+fn example() -> Result<Buffer<64>, Error> {
+    let record = (Number::from_u64(42), true);
+    to_vec(&record)
+}
+```
+
+`to_vec` and `to_vec_pretty` return an owned `Buffer<N>`. Choose its capacity
+in the result type. Read only the first `len()` bytes of `bytes()`. Use
+`into_parts()` to take the array and length or `write_to` to forward the
+message to an `io::Write` sink. A failed write may have sent a prefix.
+
+Implement `io::Read` for a synchronous source. Pass it to
+`from_reader(&mut source, &mut bytes, &mut document)`. The reader consumes
+through EOF, checks one extra byte when the array fills, and requires one
+complete value. Use a bounded input or a source with a definite end.
+Interrupted transfers retry. `Error::is_io()` and `Category::Io` identify
+I/O failures. `Kind::Io(code)` preserves the signed code and the offset
+counts bytes already transferred. See the [buffer tests](tests/buffers.rt).
 
 ## Preserve raw JSON
 

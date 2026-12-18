@@ -1,12 +1,13 @@
 //! Locations are computed on demand so successful reads need no line table.
 use crate::{Error, Kind};
 
-pub enum Category { Eof, Syntax, Data, Capacity }
+pub enum Category { Io, Eof, Syntax, Data, Capacity }
 pub struct Location { pub line: usize, pub column: usize }
 
 impl Error {
     pub fn classify(&self) -> Category {
         match self.kind {
+            Kind::Io(_) => Category::Io,
             Kind::UnexpectedEnd => Category::Eof,
             Kind::Schema(_) => Category::Data,
             Kind::Capacity => Category::Capacity,

@@ -1,0 +1,97 @@
+use ravel::{Deserialize, Serialize};
+use ravel_json::{Number, Error, Kind, Category, Document, from_reader, to_vec, to_vec_pretty, Buffer};
+use ravel_json::io::{Read, Write};
+
+#[derive(Serialize, Deserialize)]
+struct Id(u32);
+
+#[derive(Serialize, Deserialize)]
+enum Event { Reset, Count(Id), Sample { value: Number, ok: bool } }
+
+struct Reader<'a, const N: usize> {
+    input: &'a [u8; N],
+    position: usize,
+    interrupt: bool,
+    fail: usize,
+}
+
+impl<'a, const N: usize> Read for Reader<'a, N> {
+    fn read(&mut self, dst: &mut [u8; 256], limit: usize) -> Result<usize, isize> {
+        if self.interrupt { self.interrupt = false; return Err(-4); }
+        if self.position == self.fail { return Err(-5); }
+        if self.position == N { return Ok(0); }
+        if limit == 0 { return Err(-22); }
+        dst[0] = self.input[self.position];
+        self.position += 1;
+        Ok(1)
+    }
+}
+
+struct Writer { bytes: [u8; 128], sent: usize, interrupt: bool, stop: usize }
+impl Write for Writer {
+    fn write<const N: usize>(&mut self, src: &[u8; N], offset: usize, len: usize) -> Result<usize, isize> {
+        if self.interrupt { self.interrupt = false; return Err(-4); }
+        if self.sent == self.stop { return Ok(0); }
+        if offset != self.sent || len == 0 || offset >= N || len > N - offset || offset >= 128 {
+            return Err(-22);
+        }
+        self.bytes[self.sent] = src[offset];
+        self.sent += 1;
+        Ok(1)
+    }
+}
+
+fn matches<const N: usize>(bytes: &[u8; 128], n: usize, data: &[u8; N]) -> bool {
+    if n != N || n > 128 { return false; }
+    let mut i = 0usize;
+    while i < n { if bytes[i] != data[i] { return false; } i += 1; }
+    true
+}
+
+pub fn run() -> u8 {
+    let input = b"[\"Reset\",{\"Count\":42},{\"Sample\":{\"value\":-1.010E+23,\"ok\":true}}]";
+    let mut doc = Document::<64, 256>::new();
+    let mut bytes = [0u8; 128];
+    let mut source = Reader { input, position: 0, interrupt: true, fail: 500 };
+    let result: Result<(Event, Event, Event), Error> = from_reader(&mut source, &mut bytes, &mut doc);
+    let tuple = match result { Ok(t) => t, _ => return 201 };
+    let compact: Result<Buffer<128>, Error> = to_vec(&tuple);
+    let compact = match compact { Ok(b) => b, _ => return 202 };
+    if !matches(compact.bytes(), compact.len(), input) { return 203; }
+    let pretty: Result<Buffer<256>, Error> = to_vec_pretty(&tuple);
+    match pretty { Ok(p) => if p.len() <= compact.len() { return 204; }, _ => return 205 }
+    let mut sink = Writer { bytes: [0u8; 128], sent: 0, interrupt: true, stop: 128 };
+    if let Err(_) = compact.write_to(&mut sink) { return 206; }
+    if !matches(&sink.bytes, sink.sent, input) { return 207; }
+    sink.sent = 0;
+    sink.stop = 5;
+    match compact.write_to(&mut sink) {
+        Err(Error { offset: 5, kind: Kind::Io(-32) }) => {}, _ => return 208,
+    }
+    let small: Result<Buffer<3>, Error> = to_vec(&tuple);
+    match small { Err(Error { kind: Kind::Capacity, .. }) => {}, _ => return 209 }
+    match tuple {
+        (Event::Reset, Event::Count(Id(42)), Event::Sample { value, ok: true }) => {
+            if value.is_i64() || value.is_u64() { return 210; }
+        }
+        _ => return 211,
+    }
+    let mut exact = [0u8; 2];
+    let mut two = Reader { input: b"42", position: 0, interrupt: false, fail: 4 };
+    let n: Result<Number, Error> = from_reader(&mut two, &mut exact, &mut doc);
+    match n { Ok(x) => match x.as_u64() { Ok(42) => {}, _ => return 212 }, _ => return 213 }
+    let mut three = Reader { input: b"420", position: 0, interrupt: false, fail: 4 };
+    let n: Result<Number, Error> = from_reader(&mut three, &mut exact, &mut doc);
+    match n { Err(Error { offset: 2, kind: Kind::Capacity }) => {}, _ => return 214 }
+    let mut fail = Reader { input: b"42", position: 0, interrupt: false, fail: 1 };
+    let n: Result<Number, Error> = from_reader(&mut fail, &mut exact, &mut doc);
+    match n {
+        Err(e) => {
+            if !e.is_io() || e.offset != 1 || e.is_data() || e.is_syntax() { return 215; }
+            match e.classify() { Category::Io => {}, _ => return 216 }
+        }
+        _ => return 217,
+    }
+    if doc.complete() { return 218; }
+    0
+}
