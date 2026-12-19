@@ -1113,7 +1113,42 @@ fn slots<const N: usize, const M: usize>(src: &[u8; N], dst: &[u8; M]) -> bool {
     encoded::<Slots, N, M>(src, dst)
 }
 
+ravel::record! {
+    struct Indices(
+        #[ravel(with = slot)] u8,
+        #[ravel(serialize_with = slot::serialize)] u8,
+        #[ravel(deserialize_with = slot::deserialize, default = 7)] u8,
+    );
+}
+ravel::record! {
+    enum Offset {
+        Row {
+            #[ravel(alias = "i")]
+            #[ravel(with = slot)]
+            index: u8,
+            #[ravel(deserialize_with = slot::deserialize, default = 8)]
+            next: u8,
+        },
+        Pair(#[ravel(with = slot)] u8, #[ravel(with = slot, default = 0)] u8),
+    }
+}
+ravel::record! {
+    #[ravel(untagged)]
+    enum Choice {
+        Pair(#[ravel(with = slot)] u8, u8),
+        Raw(u8, u8),
+    }
+}
 fn hooks() -> u8 {
+    if !encoded::<Offset, _, _>(b"{\"Row\":{\"i\":1}}", b"{\"Row\":{\"index\":1,\"next\":8}}") { return 17; }
+    if !encoded::<Offset, _, _>(b"{\"Row\":[1,3]}", b"{\"Row\":{\"index\":1,\"next\":2}}") { return 18; }
+    if !encoded::<Offset, _, _>(b"{\"Row\":{\"index\":0}}", b"") { return 19; }
+    if !encoded::<Indices, _, _>(b"[2,3,4]", b"[2,4,3]") { return 11; }
+    if !encoded::<Indices, _, _>(b"[1,1]", b"[1,2,7]") { return 12; }
+    if !encoded::<Indices, _, _>(b"[1,1,0]", b"") { return 13; }
+    if !encoded::<Offset, _, _>(b"{\"Pair\":[1]}", b"{\"Pair\":[1,1]}") { return 14; }
+    if !encoded::<Offset, _, _>(b"{\"Pair\":[0,1]}", b"") { return 15; }
+    if !encoded::<Choice, _, _>(b"[0,5]", b"[0,5]") { return 16; }
     if !slots(b"{\"x\":1}", b"{\"firstSlot\":1,\"y\":8,\"third\":8}") { return 1; }
     if !slots(b"[255,1,0]", b"{\"firstSlot\":255,\"y\":0,\"third\":1}") { return 2; }
     if !slots(b"{\"firstSlot\":1,\"x\":2}", b"") || !slots(b"{}", b"") { return 3; }

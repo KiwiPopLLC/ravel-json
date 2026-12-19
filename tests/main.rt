@@ -1,3 +1,4 @@
+mod string;
 mod borrowed;
 mod diagnostics;
 mod map;
@@ -82,6 +83,7 @@ fn round_trip() -> u8 {
 }
 
 fn main() -> u8 {
+    let rc = string::run(); if rc != 0 { return rc; }
     let borrowed = borrowed::run(); if borrowed != 0 { return borrowed; }
     let diagnostics = diagnostics::run(); if diagnostics != 0 { return diagnostics; }
     let code = map::test();
