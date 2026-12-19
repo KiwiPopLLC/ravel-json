@@ -1,6 +1,7 @@
 #![dialect(Rust)]
 use crate::{Kind, Error};
 
+#[derive(Drop)]
 struct Writer<'a, const M: usize> {
     buffer: &'a mut [u8; M],
     used: usize,
@@ -30,6 +31,10 @@ impl<'a, const M: usize> Writer<'a, M> {
             self.byte(b);
         } else if b < 32 {
             self.byte(b'\\');
+            let short = match b {
+                8 => b'b', 9 => b't', 10 => b'n', 12 => b'f', 13 => b'r', _ => 0u8,
+            };
+            if short != 0 { self.byte(short); return; }
             self.byte(b'u');
             self.byte(b'0');
             self.byte(b'0');
@@ -52,7 +57,7 @@ impl<'a, const M: usize> Writer<'a, M> {
 
     fn finish(self) -> Result<usize, Error> {
         if self.full {
-            Err(Error { offset: self.used, kind: Kind::Capacity })
+            Err(Error::new(self.used, Kind::Capacity))
         } else {
             Ok(self.used)
         }
@@ -63,9 +68,9 @@ impl<'a, const M: usize> Writer<'a, M> {
 pub fn quote<const N: usize, const M: usize>(
     input: &[u8; N], len: usize, output: &mut [u8; M],
 ) -> Result<usize, Error> {
-    if len > N { return Err(Error { offset: N, kind: Kind::Capacity }); }
+    if len > N { return Err(Error::new(N, Kind::Capacity)); }
     let at = ravel::utf8_error(input, len);
-    if at != len { return Err(Error { offset: at, kind: Kind::InvalidUtf8 }); }
+    if at != len { return Err(Error::new(at, Kind::InvalidUtf8)); }
     let mut writer = Writer { buffer: output, used: 0, full: false };
     writer.quoted(input, len);
     writer.finish()
@@ -107,7 +112,7 @@ impl<'a, const M: usize> Writer<'a, M> {
                     self.byte(b']');
                     comma = true;
                 }
-                Err(e) => return Err(Error { offset: self.used, kind: Kind::Schema(e) }),
+                Err(e) => return Err(Error::new(self.used, Kind::Schema(e))),
             }
             i += 1;
         }
@@ -133,7 +138,7 @@ pub fn write<const M: usize>(object: &ravel::Object, output: &mut [u8; M]) -> Re
     while i < object.len() {
         let field = match object.field(i) {
             Ok(it) => it,
-            Err(e) => return Err(Error { offset: writer.used, kind: Kind::Schema(e) }),
+            Err(e) => return Err(Error::new(writer.used, Kind::Schema(e))),
         };
         match field {
             ravel::Field::Named(key, value) => {
@@ -142,7 +147,7 @@ pub fn write<const M: usize>(object: &ravel::Object, output: &mut [u8; M]) -> Re
                 writer.byte(b':');
                 if let Err(e) = writer.value(value) { return Err(e); }
             }
-            ravel::Field::Empty => return Err(Error { offset: writer.used, kind: Kind::Syntax }),
+            ravel::Field::Empty => return Err(Error::new(writer.used, Kind::Syntax)),
         }
         i += 1;
     }
@@ -153,15 +158,18 @@ pub fn write<const M: usize>(object: &ravel::Object, output: &mut [u8; M]) -> Re
 pub fn encode<T: ravel::Encode, const M: usize>(value: &T, output: &mut [u8; M]) -> Result<usize, Error> {
     match value.encode() {
         Ok(map) => write(&map, output),
-        Err(e) => Err(Error { offset: 0, kind: Kind::Schema(e) }),
+        Err(e) => Err(Error::new(0, Kind::Schema(e))),
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Copy)]
 enum Frame { ArrayStart, ArrayNext, ObjectStart, ObjectNext, Value }
+impl Clone for Frame { fn clone(&self) -> Self { *self } }
+
 
 /// A direct serializer. Every open frame accounts for at least one
 /// output byte, so M bounds both the encoded size and nesting depth.
+#[derive(Drop)]
 pub struct Serializer<'a, const M: usize> {
     out: Writer<'a, M>,
     frames: [Frame; M],
@@ -252,17 +260,32 @@ impl<'a, const M: usize> Serializer<'a, M> {
 
     pub fn finish(self) -> Result<usize, Error> {
         if !self.root || self.depth != 0 {
-            return Err(Error { offset: self.out.used, kind: Kind::Schema(ravel::Error::Unbalanced) });
+            return Err(Error::new(self.out.used, Kind::Schema(ravel::Error::Unbalanced)));
         }
         self.out.finish()
     }
 }
 
 impl<'a, const M: usize> ravel::Serializer for Serializer<'a, M> {
+    fn serialize_key<K: ravel::Serialize>(&mut self, key: &K) -> Result<(), ravel::Error> {
+        key.serialize(&mut crate::value::Key { out: self })
+    }
     fn serialize_unit(&mut self) -> Result<(), ravel::Error> { self.raw(b"null", 4) }
 
     fn serialize_bool(&mut self, value: bool) -> Result<(), ravel::Error> {
         if value { self.raw(b"true", 4) } else { self.raw(b"false", 5) }
+    }
+
+    fn serialize_text(&mut self, text: &str) -> Result<(), ravel::Error> {
+        if let Err(e) = self.prefix(true) { return Err(e); }
+        self.out.byte(b'"');
+        let mut i = 0usize;
+        while i < text.len() {
+            self.out.escaped(text.as_bytes()[i]);
+            i += 1;
+        }
+        self.out.byte(b'"');
+        self.check()
     }
 
     fn serialize_str<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), ravel::Error> {
@@ -311,8 +334,8 @@ fn render<T: ravel::Serialize, const M: usize>(value: &T, output: &mut [u8; M], 
     let mut s = if pretty { Serializer::pretty(output) } else { Serializer::new(output) };
     match value.serialize(&mut s) {
         Ok(()) => s.finish(),
-        Err(ravel::Error::Capacity) => Err(Error { offset: s.out.used, kind: Kind::Capacity }),
-        Err(e) => Err(Error { offset: s.out.used, kind: Kind::Schema(e) }),
+        Err(ravel::Error::Capacity) => Err(Error::new(s.out.used, Kind::Capacity)),
+        Err(e) => Err(Error::new(s.out.used, Kind::Schema(e))),
     }
 }
 

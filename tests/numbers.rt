@@ -1,7 +1,7 @@
-use ravel::{Serialize, Deserialize, Deserializer};
+use ravel::{Serialize, Deserialize};
 use ravel_json::{Document, Number, from_slice, to_writer, to_value, from_value};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 struct Sample { id: u128, delta: i128, x: f32, y: f64 }
 
 fn same<const N: usize>(data: &[u8; 200], len: usize, want: &[u8; N]) -> bool {
@@ -12,6 +12,17 @@ fn same<const N: usize>(data: &[u8; 200], len: usize, want: &[u8; N]) -> bool {
 }
 
 pub fn run() -> u8 {
+    let rc = direct(); if rc != 0 { return rc; }
+    let cases = (0.000001f32, 0.000001f64, 10000000000000.0f32, 10000000000000.0f64);
+    let expected = b"[0.000001,1e-6,1e+13,10000000000000.0]";
+    let mut data = [0u8; 200];
+    let len = match to_writer(&cases, &mut data) { Ok(n) => n, _ => return 182 };
+    if !same(&data, len, expected) { return 183; }
+    let mut tree = Document::<6, 64>::new();
+    if let Err(_) = to_value(&cases, &mut tree) { return 184; }
+    let view = match tree.root() { Ok(v) => v, _ => return 185 };
+    let size = match to_writer(&view, &mut data) { Ok(n) => n, _ => return 186 };
+    if !same(&data, size, expected) { return 187; }
     let value = Sample {
         id: 340282366920938463463374607431768211455,
         delta: -170141183460469231731687303715884105727 - 1,
@@ -25,6 +36,10 @@ pub fn run() -> u8 {
     }
     let mut doc = Document::<16, 180>::new();
     let back: Sample = match from_slice(&buf, n, &mut doc) { Ok(s) => s, _ => return 153 };
+    let root = match doc.root() { Ok(v) => v, Err(_) => return 221 };
+    let mut pairs = match root.as_object() { Ok(p) => p, Err(_) => return 222 };
+    match pairs.next() { Ok((k, v)) => if !k.equals(b"id", 2) || v.is_f64() { return 223; }, _ => return 224 }
+    if !pairs.has_next() { return 225; }
     if back.id != value.id || back.delta != value.delta || back.x != value.x || back.y.to_bits() != 1 {
         return 154;
     }
@@ -52,5 +67,35 @@ pub fn run() -> u8 {
     let mut tiny = Document::<3, 1>::new();
     if let Ok(_) = to_value(&value, &mut tiny) { return 171; }
     if tiny.complete() { return 172; }
+    0
+}
+
+// Access values directly without importing the Deserializer trait.
+fn direct() -> u8 {
+    let mut doc = Document::<12, 256>::new();
+    let mut bytes = [0u8; 256];
+    let mut at = super::load(b"{\"k\":[true,\"a\",1.", &mut bytes);
+    while at < 220 { bytes[at] = b'0'; at += 1; }
+    bytes[at] = b']'; bytes[at + 1] = b'}';
+    if let Err(_) = ravel_json::parse_value(&bytes, at + 2, &mut doc) { return 190; }
+    let root = match doc.root() { Ok(v) => v, _ => return 191 };
+    let list = match root.get(b"k", 1) { Ok(v) => v, _ => return 192 };
+    if list.len() != 3 || list.is_f64() { return 193; }
+    let flag = match list.get_index(0) { Ok(v) => v, _ => return 194 };
+    match flag.as_bool() { Ok(true) => {}, _ => return 195 }
+    if let Ok(_) = flag.as_f64() { return 196; }
+    let text = match list.get_index(1) { Ok(v) => v, _ => return 197 };
+    match text.as_str() { Ok(t) => if t.len() != 1 || t.bytes()[0] != b'a' { return 198; }, _ => return 199 }
+    let n = match list.get_index(2) { Ok(v) => v, _ => return 200 };
+    if !n.is_f64() || n.is_i64() { return 201; }
+    match n.as_number() { Err(ravel::Error::Capacity) => {}, _ => return 202 }
+    match n.as_f64() { Ok(x) => if x != 1.0f64 { return 203; }, _ => return 204 }
+    bytes[216] = b'e'; bytes[217] = b'9'; bytes[218] = b'9'; bytes[219] = b'9';
+    if let Err(_) = ravel_json::parse_value(&bytes, at + 2, &mut doc) { return 205; }
+    let overflow = match doc.root() { Ok(v) => v, _ => return 206 };
+    match ravel_json::pointer(&overflow, b"/k/2", 4) {
+        Ok(v) => if v.is_f64() { return 207; },
+        _ => return 208,
+    }
     0
 }

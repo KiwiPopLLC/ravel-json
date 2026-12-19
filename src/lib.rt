@@ -1,6 +1,8 @@
 //! JSON values, typed decoding, streaming and serialization in caller storage.
+pub mod map;
+pub use map::Map;
 mod read;
-pub use read::{parse, decode, parse_value, from_slice, StreamDeserializer};
+pub use read::{parse, decode, parse_value, from_slice, Deserializer, TypedStream, StreamDeserializer};
 pub use read::from_slice as from_str;
 mod write;
 pub use write::{quote, write, encode, Serializer, to_writer, to_writer_pretty};
@@ -25,9 +27,16 @@ pub enum Kind {
 pub struct Error {
     pub offset: usize,
     pub kind: Kind,
+    line: usize,
+    column: usize,
+    reason: location::Reason,
+    path: ravel::Path,
 }
 
 impl Error {
+    /// Input keys and indices leading to a schema failure. Empty at the root.
+    pub fn path(&self) -> &ravel::Path { &self.path }
+
     pub fn is_io(&self) -> bool { match self.kind { Kind::Io(_) => true, _ => false } }
     pub fn is_eof(&self) -> bool { match self.kind { Kind::UnexpectedEnd => true, _ => false } }
     pub fn is_data(&self) -> bool { match self.kind { Kind::Schema(_) => true, _ => false } }
@@ -46,13 +55,16 @@ mod literal;
 pub use literal::Builder;
 
 mod edit;
-pub use edit::{replace, add, remove};
+pub use edit::{replace, add, remove, pointer_mut, ValueMut, ArrayMut, ObjectMut};
 
 mod raw;
-pub use raw::{RawValue, from_raw, to_raw_value};
+pub use raw::{RawValue, OwnedRawValue, from_raw, to_raw_value};
 
 mod location;
-pub use location::{Category, Location};
+pub use location::{Category, Location, Message};
 
 pub mod io;
 pub use io::{Buffer, from_reader, to_vec, to_vec_pretty};
+pub use read::from_slice_borrowed;
+pub use read::from_slice_borrowed as from_str_borrowed;
+pub use ravel::from_value_borrowed;

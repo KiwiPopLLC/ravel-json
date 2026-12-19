@@ -1,0 +1,249 @@
+use rokio::fs::File;
+use rokio::io::{AsyncSeekExt, AsyncWrite, AsyncRead};
+use ravel::{Serialize, Deserialize};
+use ravel_json::{Document, Error, Kind};
+use ravel_json_rokio::{from_reader, to_writer, to_writer_pretty};
+
+#[derive(Serialize, Deserialize, Drop)]
+struct Item { id: u32, ok: bool }
+
+async fn round_trip(file: &mut File) -> u8 {
+    // Exercise several worker transfers in each direction.
+    if let Err(_) = file.set_max_buf_size(3) { return 110; }
+    let item = Item { id: 42, ok: true };
+    let mut bytes = [0u8; 64];
+    let mut doc = Document::<16, 64>::new();
+    if let Err(_) = to_writer(file, &item, &mut bytes).await { return 2; }
+    if let Err(_) = file.rewind().await { return 3; }
+    let mut exact = [0u8; 19];
+    let result: Result<Item, Error> = from_reader(file, &mut exact, &mut doc).await;
+    match result { Ok(v) => if v.id != 42 || !v.ok { return 4; }, _ => return 5 }
+    if let Err(_) = file.rewind().await { return 6; }
+    if let Err(_) = to_writer_pretty(file, &item, &mut bytes).await { return 7; }
+    if let Err(_) = file.rewind().await { return 8; }
+    let result: Result<Item, Error> = from_reader(file, &mut exact, &mut doc).await;
+    match result { Err(Error { kind: Kind::Capacity, offset: 19, .. }) => {}, _ => return 9 }
+    if let Err(_) = file.rewind().await { return 10; }
+    let result: Result<Item, Error> = from_reader(file, &mut bytes, &mut doc).await;
+    match result { Ok(v) => if v.id != 42 || !v.ok { return 11; }, _ => return 12 }
+    if let Err(_) = file.set_len(1).await { return 13; }
+    if let Err(_) = file.rewind().await { return 14; }
+    let result: Result<Item, Error> = from_reader(file, &mut bytes, &mut doc).await;
+    match result { Err(e) => if !e.is_eof() { return 15; }, _ => return 16 }
+    0
+}
+
+async fn run() -> u8 {
+    if stdio_mode() { return stdio_lines().await; }
+    match rokio::time::timeout(1000, transports()).await { Ok(0) => {}, Ok(n) => return n, _ => return 39 }
+    let rc = partial().await;
+    if rc != 0 { return rc; }
+    let name = b".ravel-json-test.tmp";
+    let mut file = match File::create_new(name).await { Ok(f) => f, _ => return 1 };
+    let code = round_trip(&mut file).await;
+    let denied = failed_chunk(name).await;
+    if let Err(_) = rokio::fs::remove_file(name).await { return 17; }
+    if code != 0 { return code; }
+    denied
+}
+
+async fn failed_chunk<const N: usize>(path: &[u8; N]) -> u8 {
+    let mut ro = match File::open(path).await { Ok(f) => f, _ => return 111 };
+    if let Err(_) = ro.set_max_buf_size(3) { return 112; }
+    let mut bytes = [0u8; 64];
+    let item = Item { id: 42, ok: true };
+    // The first chunk was accepted. The next poll observes EBADF.
+    match to_writer(&mut ro, &item, &mut bytes).await {
+        Err(Error { kind: Kind::Io(-9), offset: 3, .. }) => 0, _ => 113,
+    }
+}
+
+fn main() -> u8 { match rokio::block_on(run()) { Ok(n) => n, _ => 99 } }
+
+#[derive(Drop)]
+struct Short { at: usize, interrupt: bool, fail: bool }
+
+impl AsyncWrite for Short {
+    fn poll_write<const N: usize>(&mut self, _cx: &mut Context<'_>, bytes: &[u8; N],
+        offset: usize, len: usize) -> Poll<Result<usize, isize>> {
+        if self.interrupt { self.interrupt = false; return Poll::Ready(Err(-4)); }
+        if offset != self.at || offset >= N || offset >= 5 || len != 5 - offset {
+            return Poll::Ready(Err(-22));
+        }
+        if self.at == 3 && self.fail { return Poll::Ready(Err(-28)); }
+        if bytes[offset] != b"12345"[offset] { return Poll::Ready(Err(-22)); }
+        self.at += 1;
+        Poll::Ready(Ok(1))
+    }
+}
+
+impl AsyncRead for Short {
+    fn poll_read<const N: usize>(&mut self, _cx: &mut Context<'_>, bytes: &mut [u8; N])
+        -> Poll<Result<usize, isize>> {
+        if self.interrupt { self.interrupt = false; return Poll::Ready(Err(-4)); }
+        if N == 0 || self.at == 5 { return Poll::Ready(Ok(0)); }
+        if self.at == 3 && self.fail { return Poll::Ready(Err(-5)); }
+        bytes[0] = b"12345"[self.at];
+        self.at += 1;
+        Poll::Ready(Ok(1))
+    }
+}
+
+async fn partial() -> u8 {
+    let mut io = Short { at: 0, interrupt: true, fail: true };
+    let mut bytes = [0u8; 5];
+    let mut small = [0u8; 2];
+    let mut doc = Document::<4, 8>::new();
+    match to_writer(&mut io, &12345u32, &mut small).await {
+        Err(Error { kind: Kind::Capacity, .. }) => {}, _ => return 18,
+    }
+    if io.at != 0 || !io.interrupt { return 19; }
+    match to_writer(&mut io, &12345u32, &mut bytes).await {
+        Err(Error { kind: Kind::Io(-28), offset: 3, .. }) => {}, _ => return 20,
+    }
+    io.at = 0;
+    io.interrupt = true;
+    let result: Result<u32, Error> = from_reader(&mut io, &mut bytes, &mut doc).await;
+    match result { Err(Error { kind: Kind::Io(-5), offset: 3, .. }) => {}, _ => return 21 }
+    io.at = 0;
+    io.fail = false;
+    if let Err(_) = to_writer(&mut io, &12345u32, &mut bytes).await { return 22; }
+    if io.at != 5 { return 23; }
+    io.at = 0;
+    let result: Result<u32, Error> = from_reader(&mut io, &mut bytes, &mut doc).await;
+    match result { Ok(12345) => 0, _ => 24 }
+}
+
+async fn send<S: AsyncRead + AsyncWrite + Drop>(mut stream: S) -> u8 {
+    use rokio::io::AsyncWriteExt;
+    let item = Item { id: 42, ok: true };
+    let mut bytes = [0u8; 64];
+    if let Err(_) = to_writer(&mut stream, &item, &mut bytes).await { return 30; }
+    if let Err(_) = stream.shutdown().await { return 31; }
+    let mut doc = Document::<16, 64>::new();
+    let reply: Result<u32, Error> = from_reader(&mut stream, &mut bytes, &mut doc).await;
+    match reply { Ok(43) => 0, _ => 32 }
+}
+
+async fn respond<S: AsyncRead + AsyncWrite + Drop>(mut stream: S) -> u8 {
+    let mut bytes = [0u8; 64];
+    let mut doc = Document::<16, 64>::new();
+    let request: Result<Item, Error> = from_reader(&mut stream, &mut bytes, &mut doc).await;
+    let item = match request { Ok(v) => v, _ => return 33 };
+    if !item.ok { return 34; }
+    match to_writer(&mut stream, &(item.id + 1), &mut bytes).await { Ok(_) => 0, _ => 35 }
+}
+
+async fn transports() -> u8 {
+    let result = framed().await;
+    if result != 0 { return result; }
+    let code = json_lines().await;
+    if code != 0 { return code; }
+    let (client, server) = match rokio::net::UnixStream::pair() { Ok(v) => v, _ => return 40 };
+    match rokio::future::join(send(client), respond(server)).await {
+        (0, code) => if code != 0 { return code; }, (code, _) => return code,
+    }
+    let (a, b) = match rokio::io::duplex(1) { Ok(v) => v, _ => return 36 };
+    match rokio::future::join(send(a), respond(b)).await {
+        (0, code) => if code != 0 { return code; }, (code, _) => return code,
+    }
+    let mut writer = {
+        let (reader, tx) = match rokio::io::simplex(4) { Ok(v) => v, _ => return 37 };
+        tx
+    };
+    let mut bytes = [0u8; 8];
+    match to_writer(&mut writer, &7u32, &mut bytes).await {
+        Err(Error { kind: Kind::Io(-32), offset: 0, .. }) => 0, _ => 38,
+    }
+}
+
+async fn json_lines() -> u8 {
+    use rokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let (mut writer, reader) = match rokio::net::UnixStream::pair() { Ok(v) => v, _ => return 41 };
+    let mut lines = BufReader::<_, 3>::new(reader).lines::<19>();
+    let mut doc = Document::<16, 64>::new();
+    if let Err(_) = writer.write_all(b"{\"id\":", 6).await { return 42; }
+    if let Ok(_) = rokio::time::timeout(2, lines.next_line()).await { return 43; }
+    let rest = b"42,\"ok\":true}\r\n{\n{\"id\":43,\"ok\":true}";
+    if let Err(_) = writer.write_all(rest, 36).await { return 44; }
+    if let Err(_) = writer.shutdown().await { return 45; }
+    let mut i = 0usize;
+    while i < 3 {
+        let line = match lines.next_line().await { Ok(core::option::Option::Some(v)) => v, _ => return 46 };
+        let value: Result<Item, Error> = ravel_json::from_slice(&line.bytes, line.len, &mut doc);
+        match value {
+            Ok(v) => if i == 1 || !v.ok || v.id != (if i == 0 { 42u32 } else { 43u32 }) { return 47; },
+            Err(e) => if i != 1 || e.offset != 1 { return 48; },
+        }
+        i += 1;
+    }
+    match lines.next_line().await { Ok(core::option::Option::None) => 0, _ => 49 }
+}
+
+// A frame boundary acts as EOF without shutting down the socket. Prefetched
+// bytes after a malformed frame must still belong to the next message.
+async fn framed() -> u8 {
+    use rokio::io::{AsyncReadExt, AsyncWriteExt, BufStream, duplex};
+    let (a, mut b) = match duplex(8) { Ok(pair) => pair, _ => return 50 };
+    if let Err(_) = b.write_all(b"123x42", 6).await { return 51; }
+    let mut input = BufStream::<_, 8, 8>::new(a).take(3);
+    let mut doc = Document::<8, 16>::new();
+    let mut bytes = [0u8; 3];
+    let first: Result<u32, Error> = from_reader(&mut input, &mut bytes, &mut doc).await;
+    match first { Ok(123) => {}, _ => return 52 }
+    input.set_limit(1);
+    let bad: Result<u32, Error> = from_reader(&mut input, &mut bytes, &mut doc).await;
+    match bad { Err(e) => if !e.is_syntax() { return 53; }, _ => return 54 }
+    input.set_limit(2);
+    let last: Result<u32, Error> = from_reader(&mut input, &mut bytes, &mut doc).await;
+    match last { Ok(42) => {}, _ => return 55 }
+    let mut stream = input.into_inner();
+    if let Err(_) = to_writer(&mut stream, &43u32, &mut bytes).await { return 56; }
+    if let Err(_) = stream.flush().await { return 57; }
+    match b.read_u16().await { Ok(13363) => 0, _ => 58 }
+}
+
+// Optional pipeline fixture. A bad record must not contaminate stdout or
+// prevent the next complete line from being decoded.
+fn stdio_mode() -> bool {
+    let args = core::process::arguments();
+    let mut i = 0usize;
+    while i < args.len() && args.byte(i) != 0 { i += 1; }
+    i += 1;
+    if i + 8 != args.len() { return false; }
+    let name = b"--stdio";
+    let mut j = 0usize;
+    while j < 7 {
+        if args.byte(i + j) != name[j] { return false; }
+        j += 1;
+    }
+    true
+}
+
+async fn stdio_lines() -> u8 {
+    use rokio::io::{stdin, stdout, stderr, AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let mut lines = BufReader::<_, 32>::new(stdin()).lines::<256>();
+    let mut out = stdout();
+    let mut err = stderr();
+    let mut doc = Document::<32, 256>::new();
+    let mut bytes = [0u8; 64];
+    loop {
+        let line = match lines.next_line().await {
+            Ok(core::option::Option::Some(line)) => line,
+            Ok(core::option::Option::None) => return 0,
+            Err(_) => return 120,
+        };
+        let result: Result<Item, Error> = ravel_json::from_slice(&line.bytes, line.len, &mut doc);
+        match result {
+            Ok(item) => {
+                if let Err(_) = to_writer(&mut out, &item, &mut bytes).await { return 121; }
+                if let Err(_) = out.write_all(b"\n", 1).await { return 122; }
+                if let Err(_) = out.flush().await { return 123; }
+            },
+            Err(_) => {
+                if let Err(_) = err.write_all(b"invalid record\n", 15).await { return 124; }
+                if let Err(_) = err.flush().await { return 125; }
+            },
+        }
+    }
+}

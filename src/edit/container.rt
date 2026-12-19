@@ -1,0 +1,213 @@
+//! Mutable container views preserve the parent selection. Rebuild the
+//! selected container in scratch storage before committing the full tree.
+use super::{ValueMut, commit, copy_range, model};
+use crate::{Document, Error, Value};
+use core::option::Option::{self, Some, None};
+use ravel::{Slot, Serialize, Serializer, Deserializer};
+
+#[derive(Drop)]
+pub struct ArrayMut<'a, const E: usize, const B: usize> { slot: Slot<'a, E, B>, offset: usize }
+#[derive(Drop)]
+pub struct ObjectMut<'a, const E: usize, const B: usize> { slot: Slot<'a, E, B>, offset: usize }
+
+impl<'a, const E: usize, const B: usize, const N: usize> ValueMut<'a, E, B, N> {
+    pub fn as_array_mut(&mut self) -> Option<ArrayMut<'_, E, B>> {
+        if !self.slot.get().is_array() { return None; }
+        Some(ArrayMut { slot: self.slot.borrow_mut(), offset: self.offset })
+    }
+
+    pub fn as_object_mut(&mut self) -> Option<ObjectMut<'_, E, B>> {
+        if !self.slot.get().is_object() { return None; }
+        Some(ObjectMut { slot: self.slot.borrow_mut(), offset: self.offset })
+    }
+}
+
+fn start<const E: usize, const B: usize>(value: &Value<'_, E, B>, out: &mut Document<E, B>)
+    -> Result<(), ravel::Error> {
+    if value.is_object() { out.serialize_map() } else { out.serialize_seq() }
+}
+
+fn insert<T: Serialize, const E: usize, const B: usize, const K: usize>(
+    value: &Value<'_, E, B>, at: usize, old: usize, key: &[u8; K], len: usize, item: &T, out: &mut Document<E, B>,
+) -> Result<(), ravel::Error> {
+    let n = value.len();
+    if at > n || (old < n && at == n) { return Err(ravel::Error::Index); }
+    // Validate a single JSON value before combining it with siblings.
+    let mut v = Document::<E, B>::new();
+    if let Err(e) = crate::to_value(item, &mut v) { return Err(e); }
+    let child = match v.root() { Ok(v) => v, Err(e) => return Err(e) };
+    if let Err(e) = start(value, out) { return Err(e); }
+    // The target index refers to the final order after moving an old key.
+    if old < at {
+        if let Err(e) = copy_range(value, 0, old, out) { return Err(e); }
+        if let Err(e) = copy_range(value, old + 1, at + 1, out) { return Err(e); }
+    } else if let Err(e) = copy_range(value, 0, at, out) { return Err(e); }
+    if value.is_object() {
+        if let Err(e) = out.serialize_str(key, len) { return Err(e); }
+    }
+    if let Err(e) = child.serialize(out) { return Err(e); }
+    if old >= at {
+        if let Err(e) = copy_range(value, at, old, out) { return Err(e); }
+    }
+    if old < n {
+        let resume = if old < at { at + 1 } else { old + 1 };
+        if let Err(e) = copy_range(value, resume, n, out) { return Err(e); }
+    }
+    out.end()
+}
+
+fn remove<const E: usize, const B: usize>(
+    slot: &mut Slot<'_, E, B>, index: usize, swap: bool, offset: usize,
+) -> Result<Document<E, B>, Error> {
+    let mut old = Document::<E, B>::new();
+    let mut next = Document::<E, B>::new();
+    {
+        let value = slot.get();
+        if index >= value.len() { return Err(model(ravel::Error::Index, offset)); }
+        let removed = if value.is_object() {
+            match value.get_entry(index) { Ok(pair) => pair.1, Err(e) => return Err(model(e, offset)) }
+        } else {
+            match value.get_index(index) { Ok(v) => v, Err(e) => return Err(model(e, offset)) }
+        };
+        if let Err(e) = crate::to_value(&removed, &mut old) { return Err(model(e, offset)); }
+        if let Err(e) = start(&value, &mut next) { return Err(model(e, offset)); }
+        if let Err(e) = copy_range(&value, 0, index, &mut next) { return Err(model(e, offset)); }
+        let mut end = value.len();
+        if swap && index + 1 < end {
+            if let Err(e) = copy_range(&value, end - 1, end, &mut next) { return Err(model(e, offset)); }
+            end -= 1;
+        }
+        if let Err(e) = copy_range(&value, index + 1, end, &mut next) { return Err(model(e, offset)); }
+        if let Err(e) = next.end() { return Err(model(e, offset)); }
+    }
+    match commit(slot, &next, offset) { Ok(()) => Ok(old), Err(e) => Err(e) }
+}
+
+macro_rules! view {
+    () => {
+        pub fn len(&self) -> usize { self.slot.get().len() }
+        pub fn is_empty(&self) -> bool { self.len() == 0 }
+        pub fn clear(&mut self) -> Result<(), Error> {
+            let mut next = Document::<E, B>::new();
+            if let Err(e) = start(&self.slot.get(), &mut next) { return Err(model(e, self.offset)); }
+            if let Err(e) = next.end() { return Err(model(e, self.offset)); }
+            commit(&mut self.slot, &next, self.offset)
+        }
+    };
+}
+
+impl<'a, const E: usize, const B: usize> ArrayMut<'a, E, B> {
+    view!();
+
+    pub fn get_mut(&mut self, index: usize) -> Result<ValueMut<'_, E, B, 0>, Error> {
+        let mut slot = self.slot.borrow_mut();
+        if let Err(e) = slot.select_index(index) { return Err(model(e, self.offset)); }
+        Ok(ValueMut { slot, offset: self.offset })
+    }
+
+    pub fn insert<T: Serialize>(&mut self, index: usize, item: &T) -> Result<(), Error> {
+        let mut next = Document::<E, B>::new();
+        if let Err(e) = insert(&self.slot.get(), index, self.len(), b"", 0, item, &mut next) {
+            return Err(model(e, self.offset));
+        }
+        commit(&mut self.slot, &next, self.offset)
+    }
+    pub fn push<T: Serialize>(&mut self, item: &T) -> Result<(), Error> {
+        let index = self.len();
+        self.insert(index, item)
+    }
+    pub fn remove(&mut self, index: usize) -> Result<Document<E, B>, Error> {
+        remove(&mut self.slot, index, false, self.offset)
+    }
+    pub fn swap_remove(&mut self, index: usize) -> Result<Document<E, B>, Error> {
+        remove(&mut self.slot, index, true, self.offset)
+    }
+    pub fn pop(&mut self) -> Result<Option<Document<E, B>>, Error> {
+        let n = self.len();
+        if n == 0 { return Ok(None); }
+        match self.remove(n - 1) { Ok(v) => Ok(Some(v)), Err(e) => Err(e) }
+    }
+}
+
+impl<'a, const E: usize, const B: usize> ObjectMut<'a, E, B> {
+    view!();
+
+    pub fn get_mut<const K: usize>(&mut self, key: &[u8; K], len: usize)
+        -> Result<ValueMut<'_, E, B, 0>, Error> {
+        let mut slot = self.slot.borrow_mut();
+        if let Err(e) = slot.select_key(key, len) { return Err(model(e, self.offset)); }
+        Ok(ValueMut { slot, offset: self.offset })
+    }
+
+    fn index<const K: usize>(&self, key: &[u8; K], len: usize) -> Result<usize, Error> {
+        super::object_index(&self.slot.get(), key, len, self.offset)
+    }
+
+    pub fn insert<const K: usize, T: Serialize>(&mut self, key: &[u8; K], len: usize, item: &T)
+        -> Result<Option<Document<E, B>>, Error> {
+        let index = match self.index(key, len) { Ok(i) => i, Err(e) => return Err(e) };
+        self.put(index, index, key, len, item)
+    }
+
+    pub fn shift_insert<const K: usize, T: Serialize>(&mut self, at: usize, key: &[u8; K], len: usize, item: &T)
+        -> Result<Option<Document<E, B>>, Error> {
+        let old = match self.index(key, len) { Ok(i) => i, Err(e) => return Err(e) };
+        self.put(at, old, key, len, item)
+    }
+
+    fn put<const K: usize, T: Serialize>(&mut self, at: usize, old: usize, key: &[u8; K], len: usize, item: &T)
+        -> Result<Option<Document<E, B>>, Error> {
+        let mut next = Document::<E, B>::new();
+        if let Err(e) = insert(&self.slot.get(), at, old, key, len, item, &mut next) {
+            return Err(model(e, self.offset));
+        }
+        let prior = if old == self.len() { None } else {
+            let mut doc = Document::<E, B>::new();
+            let child = match self.slot.get().get_entry(old) {
+                Ok(pair) => pair.1, Err(e) => return Err(model(e, self.offset)),
+            };
+            if let Err(e) = crate::to_value(&child, &mut doc) { return Err(model(e, self.offset)); }
+            Some(doc)
+        };
+        match commit(&mut self.slot, &next, self.offset) { Ok(()) => Ok(prior), Err(e) => Err(e) }
+    }
+
+    pub fn sort_keys(&mut self) -> Result<(), Error> {
+        match self.slot.sort_keys() { Ok(()) => Ok(()), Err(e) => Err(model(e, self.offset)) }
+    }
+
+    pub fn retain(&mut self, keep: fn(&Value<'_, E, B>, &Value<'_, E, B>) -> bool) -> Result<(), Error> {
+        let mut next = Document::<E, B>::new();
+        if let Err(e) = next.serialize_map() { return Err(model(e, self.offset)); }
+        {
+            let mut entries = match self.slot.get().as_object() {
+                Ok(it) => it, Err(e) => return Err(model(e, self.offset)),
+            };
+            while entries.has_next() {
+                let (k, v) = match entries.next() { Ok(pair) => pair, Err(e) => return Err(model(e, self.offset)) };
+                if keep(&k, &v) {
+                    if let Err(e) = k.serialize(&mut next) { return Err(model(e, self.offset)); }
+                    if let Err(e) = v.serialize(&mut next) { return Err(model(e, self.offset)); }
+                }
+            }
+        }
+        if let Err(e) = next.end() { return Err(model(e, self.offset)); }
+        commit(&mut self.slot, &next, self.offset)
+    }
+
+    fn erase<const K: usize>(&mut self, key: &[u8; K], len: usize, swap: bool)
+        -> Result<Option<Document<E, B>>, Error> {
+        let index = match self.index(key, len) { Ok(i) => i, Err(e) => return Err(e) };
+        if index == self.len() { return Ok(None); }
+        match remove(&mut self.slot, index, swap, self.offset) {
+            Ok(v) => Ok(Some(v)), Err(e) => Err(e),
+        }
+    }
+
+    pub fn shift_remove<const K: usize>(&mut self, key: &[u8; K], len: usize)
+        -> Result<Option<Document<E, B>>, Error> { self.erase(key, len, false) }
+    pub fn swap_remove<const K: usize>(&mut self, key: &[u8; K], len: usize)
+        -> Result<Option<Document<E, B>>, Error> { self.erase(key, len, true) }
+    pub fn remove<const K: usize>(&mut self, key: &[u8; K], len: usize)
+        -> Result<Option<Document<E, B>>, Error> { self.swap_remove(key, len) }
+}

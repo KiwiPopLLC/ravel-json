@@ -1,0 +1,105 @@
+use ravel_json::{Document, Error, StreamDeserializer, parse_value};
+
+fn check<const N: usize, const M: usize>(input: &[u8; N], eof: bool,
+    line: usize, column: usize, expected: &[u8; M]) -> bool {
+    let mut doc = Document::<16, 64>::new();
+    let e = match parse_value(input, N, &mut doc) { Err(e) => e, _ => return false };
+    if e.is_eof() != eof || e.is_syntax() == eof || e.line() != line || e.column() != column { return false; }
+    let message = e.message();
+    if message.len != M { return false; }
+    let mut i = 0usize;
+    while i < M {
+        if message.bytes[i] != expected[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn run() -> u8 {
+    let it = iterator(); if it != 0 { return it; }
+    let stream = recover(); if stream != 0 { return stream; }
+    if !nested(b"{\"rows\":[{\"id\":1},\n{\"id\":256}]}", b"rows[1].id", 2, 9) { return 161; }
+    if !check(b"", true, 1, 0, b"EOF while parsing a value") { return 131; }
+    if !check(b"[\r\n", true, 2, 0, b"EOF while parsing a list") { return 132; }
+    if !check(b"{\n  ", true, 2, 2, b"EOF while parsing an object") { return 133; }
+    if !check(b"{\"a\":2,\n", true, 2, 0, b"EOF while parsing a value") { return 134; }
+    if !check(b"\"\\u0q", true, 1, 5, b"EOF while parsing a string") { return 135; }
+    if !check(b"\"\\u0q00\"", false, 1, 7, b"invalid escape") { return 136; }
+    if !check(b"\"\\udc00\"", false, 1, 7, b"lone leading surrogate in hex escape") { return 137; }
+    if !check(b"\"\\ud800\"", false, 1, 8, b"unexpected end of hex escape") { return 138; }
+    if !check(b"\n\"\xf0\x9f\x98", true, 2, 4, b"EOF while parsing a string") { return 139; }
+    if !check(b"\"\xf0\x9f\x98\"", false, 1, 2, b"invalid unicode code point") { return 140; }
+    if !check(b"{\"\xc2\xa3\":1,\n  }", false, 2, 3, b"trailing comma") { return 141; }
+    if !check(b"\"\xc2\xa3\"x", false, 1, 5, b"trailing characters") { return 142; }
+    if !check(b"[1e-]", false, 1, 5, b"invalid number") { return 143; }
+    if !check(b"[trux]", false, 1, 5, b"expected ident") { return 144; }
+    let mut doc = Document::<16, 64>::new();
+    let mut stream = match StreamDeserializer::new(b"1\n\"\xff\"", 5) { Ok(s) => s, _ => return 145 };
+    match stream.next(&mut doc) { Ok(true) => {}, _ => return 146 }
+    match stream.next(&mut doc) {
+        Err(e) => if e.offset != 3 || e.line() != 2 || e.column() != 2 { return 147; },
+        _ => return 148,
+    }
+    match stream.next(&mut doc) { Ok(false) => {}, _ => return 149 }
+    let typed: Result<u8,Error> = ravel_json::from_slice(b"\ntrue  \n", 8, &mut doc);
+    match typed {
+        Err(e) => if !e.is_data() || e.line() != 2 || e.column() != 4 || e.offset != 8 { return 150; },
+        _ => return 151,
+    }
+    let e = Error::new(7, ravel_json::Kind::Io(-9));
+    if e.line() != 0 || e.column() != 0 || e.offset != 7 { return 152; }
+    0
+}
+
+use ravel::Deserialize;
+
+#[derive(Deserialize, Copy)]
+struct Leaf { id: u8 }
+impl Clone for Leaf { fn clone(&self) -> Self { *self } }
+
+
+#[derive(Deserialize, Copy)]
+struct Request { rows: ravel::Sequence<Leaf, 4> }
+impl Clone for Request { fn clone(&self) -> Self { *self } }
+
+
+fn nested<const N: usize, const M: usize>(buf: &[u8; N], path: &[u8; M], line: usize, col: usize) -> bool {
+    let mut doc = Document::<64, 128>::new();
+    let result: Result<Request, Error> = ravel_json::from_slice(buf, N, &mut doc);
+    let e = match result { Ok(_) => return false, Err(e) => e };
+    if e.path().len() != M || e.path().is_truncated() || e.offset != N || !e.is_data() { return false; }
+    let mut i = 0usize;
+    while i < M {
+        if e.path().as_bytes()[i] != path[i] { return false; }
+        i += 1;
+    }
+    e.line() == line && e.column() == col
+}
+
+fn recover() -> u8 {
+    if !nested(b"{\"rows\":[{}]}", b"rows[0]", 1, 11) { return 162; }
+    if !nested(b"{\"rows\":[{\"id\":[]}]}", b"rows[0].id", 1, 15) { return 163; }
+    let input = b"7\n{\"rows\":[{\"i\\u0064\":false}]}\n8";
+    let mut doc = Document::<32, 64>::new();
+    let mut stream = match StreamDeserializer::new(input, 32) { Ok(s) => s, _ => return 164 };
+    match stream.next_as::<u8,32,64>(&mut doc) { Ok(ravel::Optional::Some(7)) => {}, _ => return 165 }
+    match stream.next_as::<Request,32,64>(&mut doc) {
+        Err(e) => if e.path().len() != 10 || e.line() != 2 || e.column() != 25 { return 166; },
+        _ => return 167,
+    }
+    match stream.next_as::<u8,32,64>(&mut doc) { Ok(ravel::Optional::Some(8)) => 0, _ => 168 }
+}
+
+fn iterator() -> u8 {
+    let input = b"{\"rows\":[]}\n{\"rows\":[{\"id\":-1}]}";
+    let mut doc = Document::<32, 64>::new();
+    let de = match ravel_json::Deserializer::from_slice(input, 32) { Ok(d) => d, _ => return 171 };
+    let mut it = de.into_iter::<Request,32,64>(&mut doc);
+    match it.next() { core::option::Option::Some(Ok(_)) => {}, _ => return 172 }
+    match it.next() {
+        core::option::Option::Some(Err(e)) => if e.path().len() != 10 || e.line() != 2 || e.column() != 17 { return 173; },
+        _ => return 174,
+    }
+    if it.byte_offset() != 12 { return 175; }
+    match it.next() { core::option::Option::None => 0, _ => 176 }
+}

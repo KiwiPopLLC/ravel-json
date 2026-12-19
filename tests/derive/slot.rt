@@ -1,0 +1,11 @@
+pub fn serialize<S: ravel::Serializer>(n: &u8, out: &mut S) -> Result<(), ravel::Error> {
+    if *n == 255 { return Err(ravel::Error::TypeMismatch); }
+    out.serialize_u8(*n + 1)
+}
+
+pub fn deserialize<D: ravel::Deserializer>(input: &D) -> Result<u8, ravel::Error> {
+    match input.deserialize_value::<u8>() {
+        Ok(0) => Err(ravel::Error::TypeMismatch),
+        Ok(n) => Ok(n - 1), Err(e) => Err(e),
+    }
+}

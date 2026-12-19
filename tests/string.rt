@@ -1,0 +1,20 @@
+use ravel::{String, Document};
+use ravel_json::{to_writer, from_slice};
+pub fn run() -> u8 {
+    let mut input = [b'k'; 8194];
+    input[0] = 34;
+    input[8193] = 34;
+    let mut doc = Document::<4, 8192>::new();
+    let text: String<8192> = match from_slice(&input, 8194, &mut doc) { Ok(v) => v, _ => return 1 };
+    if text.len() != 8192 { return 2; }
+    let mut out = [0u8; 8194];
+    match to_writer(&text, &mut out) { Ok(8194) => {}, _ => return 3 }
+    let mut i = 0usize;
+    while i < 8194 { if input[i] != out[i] { return 4; } i += 1; }
+    match from_slice::<String<8191>, _, _, _>(&input, 8194, &mut doc) {
+        Err(e) => if !e.is_data() { return 5; }, Ok(_) => return 6,
+    }
+    match from_slice::<String<5>, _, _, _>(b"123", 3, &mut doc) {
+        Err(e) => if e.is_data() { 0 } else { 7 }, Ok(_) => 8,
+    }
+}

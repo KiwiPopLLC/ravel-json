@@ -25,8 +25,14 @@ struct Tree<'a, const E: usize, const B: usize> { doc: &'a mut Document<E, B> }
 impl<'a, const E: usize, const B: usize> Serializer for Tree<'a, E, B> {
     fn serialize_f32(&mut self, v: f32) -> Result<(), Error> { single(self, v) }
     fn serialize_f64(&mut self, v: f64) -> Result<(), Error> { double(self, v) }
+    fn serialize_key<K: Serialize>(&mut self, key: &K) -> Result<(), Error> {
+        key.serialize(&mut Key { out: self })
+    }
     fn serialize_unit(&mut self) -> Result<(), Error> { self.doc.serialize_unit() }
     fn serialize_bool(&mut self, v: bool) -> Result<(), Error> { self.doc.serialize_bool(v) }
+    fn serialize_text(&mut self, text: &str) -> Result<(), Error> {
+        self.doc.serialize_text(text)
+    }
     fn serialize_str<const N: usize>(&mut self, bytes: &[u8; N], n: usize) -> Result<(), Error> {
         self.doc.serialize_str(bytes, n)
     }
@@ -38,14 +44,47 @@ impl<'a, const E: usize, const B: usize> Serializer for Tree<'a, E, B> {
     fn end(&mut self) -> Result<(), Error> { self.doc.end() }
 }
 
+pub(crate) fn append_value<T: Serialize, const E: usize, const B: usize>(
+    item: &T, doc: &mut Document<E, B>,
+) -> Result<(), Error> {
+    item.serialize(&mut Tree { doc })
+}
+
 pub fn to_value<T: Serialize, const E: usize, const B: usize>(
     value: &T, output: &mut Document<E, B>,
 ) -> Result<(), Error> {
     output.clear();
-    if let Err(e) = value.serialize(&mut Tree { doc: output }) {
+    if let Err(e) = append_value(value, output) {
         output.clear();
         return Err(e);
     }
     if !output.complete() { output.clear(); return Err(Error::Unbalanced); }
     Ok(())
+}
+
+/// JSON object names must be strings. Only map keys go through this adapter.
+#[derive(Drop)]
+pub(crate) struct Key<'a, S> { pub(crate) out: &'a mut S }
+
+impl<'a, S: Serializer> Serializer for Key<'a, S> {
+    fn serialize_unit(&mut self) -> Result<(), Error> { Err(Error::TypeMismatch) }
+    fn serialize_seq(&mut self) -> Result<(), Error> { Err(Error::TypeMismatch) }
+    fn serialize_map(&mut self) -> Result<(), Error> { Err(Error::TypeMismatch) }
+    fn end(&mut self) -> Result<(), Error> { Err(Error::Unbalanced) }
+    fn serialize_bool(&mut self, v: bool) -> Result<(), Error> {
+        if v { self.out.serialize_str(b"true", 4) } else { self.out.serialize_str(b"false", 5) }
+    }
+    fn serialize_text(&mut self, text: &str) -> Result<(), Error> {
+        self.out.serialize_text(text)
+    }
+    fn serialize_str<const N: usize>(&mut self, bytes: &[u8; N], n: usize) -> Result<(), Error> {
+        self.out.serialize_str(bytes, n)
+    }
+    fn serialize_number<const N: usize>(&mut self, bytes: &[u8; N], n: usize) -> Result<(), Error> {
+        match ravel::number_end(bytes, 0, n) {
+            Ok(end) => if end != n { return Err(Error::Number); },
+            Err(_) => return Err(Error::Number),
+        }
+        self.out.serialize_str(bytes, n)
+    }
 }

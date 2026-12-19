@@ -1,10 +1,10 @@
 use ravel::{Serialize, Deserialize};
 use ravel_json::{Error, Kind, Document, from_slice, to_writer};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 enum State { Active, Paused }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 struct Item { id: u64, state: State }
 
 ravel::record! {
@@ -21,6 +21,37 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    let rc = hooks(); if rc != 0 { return rc; }
+    let other = catch_all(); if other != 0 { return other; }
+    let mixed = partial(); if mixed != 0 { return mixed; }
+    let rc = tuple_fields(); if rc != 0 { return rc; }
+    let rc = wire_modes(); if rc != 0 { return rc; }
+    let rc = variant_defaults(); if rc != 0 { return rc; }
+    let rc = enum_fields(); if rc != 0 { return rc; }
+    let rc = overrides(); if rc != 0 { return rc; }
+    let rc = variant_names(); if rc != 0 { return rc; }
+    let rc = rename_rules(); if rc != 0 { return rc; }
+    let rc = newtypes(); if rc != 0 { return rc; }
+    if !checked(b"{\"id\":7}", b"{\"key\":7}") { return 201; }
+    if !checked(b"[7]", b"{\"key\":7}") { return 202; }
+    if !checked(b"{\"id\":7,\"key\":7}", b"") { return 203; }
+    if !checked(b"{\"id\":7,\"x\":1}", b"") { return 204; }
+    if !checked(b"{\"key\":{\"value\":7}}", b"") { return 205; }
+    if !checked(b"{\"k\\u0065y\":7}", b"{\"key\":7}") { return 206; }
+    let tagged = tags();
+    if tagged != 0 { return tagged; }
+    let code = untagged();
+    if code != 0 { return code; }
+    if !directional(b"{\"input\":42,\"out\":\"ignored\",\"count\":3}", b"{\"out\":5,\"n\":3}", 42) { return 171; }
+    if !directional(b"{\"input\":42}", b"{\"out\":5}", 42) { return 172; }
+    if !directional(b"[1,2]", b"{\"out\":5,\"n\":2}", 1) { return 173; }
+    if directional(b"{}", b"{\"out\":5}", 0) { return 174; }
+    let flat = flattened();
+    if flat != 0 { return flat; }
+    let rc = positional();
+    if rc != 0 { return rc; }
+    let code = options();
+    if code != 0 { return code; }
     let mut doc = Document::<64, 256>::new();
     let mut input = [0u8; 256];
     let mut output = [0u8; 256];
@@ -43,4 +74,1102 @@ pub fn test() -> u8 {
     let missing: Result<Client, Error> = from_slice(&input, k, &mut doc);
     match missing { Err(Error { kind: Kind::Schema(ravel::Error::MissingKey), .. }) => {}, _ => return 112 }
     0
+}
+
+#[derive(Serialize, Deserialize, Drop)]
+struct Settings { port: core::option::Option<u16>, active: ravel::Optional<bool> }
+
+fn options() -> u8 {
+    let mut doc = Document::<16, 64>::new();
+    let absent: Settings = match from_slice(b"{}", 2, &mut doc) { Ok(s) => s, _ => return 180 };
+    if let core::option::Option::Some(_) = absent.port { return 181; }
+    if let ravel::Optional::Some(_) = absent.active { return 182; }
+    let mut out = [0u8; 64];
+    match to_writer(&absent, &mut out) { Ok(27) => {}, _ => return 183 }
+    let input = b"{\"port\":80,\"active\":null}";
+    let value: Settings = match from_slice(input, 25, &mut doc) { Ok(v) => v, _ => return 184 };
+    match value.port { core::option::Option::Some(80) => {}, _ => return 185 }
+    let bad: Result<Settings, Error> = from_slice(b"{\"port\":true}", 13, &mut doc);
+    match bad { Err(e) => if e.is_data() { 0 } else { 186 }, _ => 187 }
+}
+
+ravel::record! {
+    struct Renamed {
+        #[ravel(rename = "newId", alias = "oldId")]
+        id: u32,
+        #[ravel(skip = 0)]
+        local: u8,
+        other: core::option::Option<bool>,
+        #[ravel(default = 0)]
+        count: u32,
+    }
+}
+
+fn read_record<const N: usize>(bytes: &[u8; N]) -> Result<Renamed, Error> {
+    let mut doc = Document::<32, 128>::new();
+    from_slice(bytes, N, &mut doc)
+}
+
+fn positional() -> u8 {
+    let item = match read_record(b"{\"oldId\":7}") { Ok(v) => v, _ => return 171 };
+    if item.id != 7 || item.count != 0 || item.local != 0 { return 172; }
+    let mut bytes = [0u8; 64];
+    let n = match to_writer(&item, &mut bytes) { Ok(v) => v, _ => return 173 };
+    let expected = b"{\"newId\":7,\"other\":null,\"count\":0}";
+    if n != 34 { return 174; }
+    let mut i = 0usize;
+    while i < n { if bytes[i] != expected[i] { return 175; } i += 1; }
+    if let Ok(_) = read_record(b"[7]") { return 176; }
+    if let Ok(_) = read_record(b"[7,true,9,0]") { return 177; }
+    if let Ok(_) = read_record(b"{\"newId\":7,\"oldId\":7}") { return 178; }
+    if let Ok(_) = read_record(b"{\"oldId\":7,\"oldId\":9}") { return 179; }
+    if let Ok(_) = read_record(b"{\"oldId\":1,\"other\":9}") { return 180; }
+    match read_record(b"[7,null]") { Ok(v) => if v.count != 0 { return 181; }, _ => return 182 }
+    match read_record(b"[7,true,9]") { Ok(v) => if v.count != 9 { return 183; }, _ => return 184 }
+    0
+}
+
+ravel::record! {
+    struct Heading {
+        #[ravel(rename = "active", alias = "enabled")]
+        on: bool,
+    }
+}
+
+ravel::record! {
+    struct Limits {
+        #[ravel(default = 0)]
+        count: u8,
+    }
+}
+
+ravel::record! {
+    struct Envelope {
+        id: u32,
+        #[ravel(flatten)]
+        heading: Heading,
+        #[ravel(flatten)]
+        limits: Limits,
+        #[ravel(flatten)]
+        rest: ravel_json::Map<i32, 1>,
+        done: bool,
+    }
+}
+
+fn decode<const N: usize>(bytes: &[u8; N]) -> Result<Envelope, Error> {
+    let mut doc = Document::<32, 128>::new();
+    from_slice(bytes, N, &mut doc)
+}
+
+fn flattened() -> u8 {
+    let v = match decode(b"{\"x\":-2,\"done\":true,\"enabled\":true,\"id\":3}") {
+        Ok(v) => v, Err(_) => return 161,
+    };
+    if v.id != 3 || !v.heading.on || v.limits.count != 0 || !v.done || v.rest.len() != 1 { return 162; }
+    let mut output = [0u8; 128];
+    let mut expected = [0u8; 256];
+    let len = super::load(b"{\"id\":3,\"active\":true,\"count\":0,\"x\":-2,\"done\":true}", &mut expected);
+    match to_writer(&v, &mut output) { Ok(n) => if n != len { return 163; }, _ => return 164 }
+    let mut i = 0usize;
+    while i < len {
+        if output[i] != expected[i] { return 165; }
+        i += 1;
+    }
+    match decode(b"{\"id\":3,\"active\":true,\"enabled\":true,\"done\":true}") {
+        Err(Error { kind: Kind::Schema(ravel::Error::DuplicateKey), .. }) => {}, _ => return 166,
+    }
+    match decode(b"{\"id\":3,\"done\":true}") {
+        Err(Error { kind: Kind::Schema(ravel::Error::MissingKey), .. }) => {}, _ => return 167,
+    }
+    if let Ok(_) = decode(b"{\"id\":3,\"active\":true,\"done\":true,\"x\":false}") { return 168; }
+    if let Ok(_) = decode(b"[3,true,1,true]") { return 169; }
+    match decode(b"{\"id\":3,\"active\":true,\"done\":true,\"x\":1,\"y\":2}") {
+        Err(Error { kind: Kind::Schema(ravel::Error::Capacity), .. }) => {}, _ => return 170,
+    }
+    0
+}
+
+fn zero(n: &u32) -> bool { *n == 0 }
+
+ravel::record! {
+    struct Directional {
+        #[ravel(skip_serializing)]
+        input: u32,
+        #[ravel(skip_deserializing = 5, rename = "out")]
+        output: u32,
+        #[ravel(skip_serializing_if = zero, rename = "n", alias = "count", default = 0)]
+        number: u32,
+    }
+}
+
+fn directional<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M], input: u32) -> bool {
+    let mut doc = Document::<16, 64>::new();
+    let value: Directional = match from_slice(bytes, N, &mut doc) { Ok(v) => v, _ => return false };
+    if value.input != input || value.output != 5 { return false; }
+    let mut out = [0u8; 64];
+    match to_writer(&value, &mut out) { Ok(n) => if n != M { return false; }, _ => return false }
+    let mut i = 0usize;
+    while i < M { if out[i] != expected[i] { return false; } i += 1; }
+    true
+}
+
+ravel::record! {
+    #[ravel(untagged)]
+    enum Input { Small(u8), Large(u32), Entry { id: u32 }, Pair(u32, bool), Empty }
+}
+
+fn bare<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M], variant: u8) -> bool {
+    let mut doc = Document::<16, 64>::new();
+    let decoded: Result<Input, Error> = from_slice(bytes, N, &mut doc);
+    let item = match decoded {
+        Err(Error { kind: Kind::Schema(ravel::Error::UnknownVariant), .. }) => return variant == 0,
+        Err(_) => return false,
+        Ok(v) => v,
+    };
+    let tag = match &item {
+        Input::Small(_) => 1u8, Input::Large(_) => 2, Input::Entry { .. } => 3,
+        Input::Pair(_, _) => 4, Input::Empty => 5,
+    };
+    if tag != variant { return false; }
+    let mut buf = [0u8; M];
+    match to_writer(&item, &mut buf) { Ok(n) => if n != M { return false; }, _ => return false }
+    let mut i = 0usize;
+    while i < M { if buf[i] != expected[i] { return false; } i += 1; }
+    true
+}
+
+fn untagged() -> u8 {
+    if !bare(b"4", b"4", 1) { return 201; }
+    if !bare(b"300", b"300", 2) { return 202; }
+    if !bare(b"{\"id\":9,\"ignored\":true}", b"{\"id\":9}", 3) { return 203; }
+    if !bare(b"[7,false]", b"[7,false]", 4) { return 204; }
+    if !bare(b"null", b"null", 5) { return 205; }
+    if !bare(b"[8]", b"", 0) { return 206; }
+    if !bare(b"[7,false,1]", b"", 0) { return 207; }
+    if !bare(b"true", b"", 0) { return 208; }
+    if !bare(b"-1", b"", 0) { return 209; }
+    0
+}
+
+ravel::record! {
+    #[ravel(tag = "type", content = "data")]
+    enum Tagged { End, Id(u8), Maybe(core::option::Option<u8>), Pair(u8, bool), Open { id: u8 } }
+}
+
+fn encoded<T: Serialize + Deserialize + Drop, const N: usize, const M: usize>(
+    bytes: &[u8; N], expected: &[u8; M]
+) -> bool {
+    let mut doc = Document::<32, 128>::new();
+    let item: T = match from_slice(bytes, N, &mut doc) {
+        Err(e) => return M == 0 && e.is_data(), Ok(v) => v,
+    };
+    if M == 0 { return false; }
+    let mut out = [0u8; M];
+    match to_writer(&item, &mut out) { Ok(n) => if n != M { return false; }, _ => return false }
+    let mut i = 0usize;
+    while i < M { if out[i] != expected[i] { return false; } i += 1; }
+    true
+}
+
+fn adjacent<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M]) -> bool {
+    encoded::<Tagged, N, M>(bytes, expected)
+}
+
+fn tags() -> u8 {
+    if !internal(b"{\"id\":1,\"type\":\"Open\"}", b"{\"type\":\"Open\",\"id\":1}") { return 127; }
+    if !internal(b"{\"type\":\"End\",\"ignored\":true}", b"{\"type\":\"End\"}") { return 128; }
+    if !internal(b"[\"Open\",3]", b"{\"type\":\"Open\",\"id\":3}") { return 129; }
+    if !internal(b"[\"End\"]", b"{\"type\":\"End\"}") { return 130; }
+    if !internal(b"[\"End\",1]", b"") { return 131; }
+    if !internal(b"{\"type\":\"Open\",\"id\":2,\"type\":\"Open\"}", b"") { return 132; }
+    if !internal(b"{\"type\":\"Open\"}", b"") { return 133; }
+    if !internal(b"{\"id\":1}", b"") { return 134; }
+    if !adjacent(b"{\"type\":\"End\"}", b"{\"type\":\"End\"}") { return 111; }
+    if !adjacent(b"{\"type\":\"End\",\"data\":null}", b"{\"type\":\"End\"}") { return 112; }
+    if !adjacent(b"{\"type\":\"End\",\"data\":1}", b"") { return 113; }
+    if !adjacent(b"{\"data\":[7,true],\"type\":\"Pair\",\"ignore\":false}",
+        b"{\"type\":\"Pair\",\"data\":[7,true]}") { return 114; }
+    if !adjacent(b"{\"type\":\"Id\",\"data\":4}", b"{\"type\":\"Id\",\"data\":4}") { return 115; }
+    if !adjacent(b"{\"type\":\"Maybe\"}", b"{\"type\":\"Maybe\",\"data\":null}") { return 116; }
+    if !adjacent(b"{\"type\":\"Open\",\"data\":[7]}", b"") { return 117; }
+    if !adjacent(b"{\"type\":\"Open\",\"data\":{\"id\":9}}", b"{\"type\":\"Open\",\"data\":{\"id\":9}}") { return 118; }
+    if !adjacent(b"[\"Id\",3]", b"{\"type\":\"Id\",\"data\":3}") { return 119; }
+    if !adjacent(b"[\"End\"]", b"") { return 120; }
+    if !adjacent(b"[\"End\",null,1]", b"") { return 121; }
+    if !adjacent(b"{\"type\":\"Id\"}", b"") { return 122; }
+    if !adjacent(b"{\"type\":\"Id\",\"data\":7,\"data\":9}", b"") { return 123; }
+    if !adjacent(b"{\"type\":\"End\",\"type\":\"Id\"}", b"") { return 124; }
+    if !adjacent(b"{\"type\":\"Pair\",\"data\":[7]}", b"") { return 125; }
+    if !adjacent(b"{\"type\":\"None\"}", b"") { return 126; }
+    0
+}
+
+ravel::record! {
+    #[ravel(tag = "type")]
+    enum Action { End, Open { id: u8 }, Move { x: i32, y: i32 } }
+}
+
+fn internal<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M]) -> bool {
+    encoded::<Action, N, M>(bytes, expected)
+}
+
+ravel::record! {
+    #[ravel(transparent)]
+    struct Identifier { value: u8 }
+}
+ravel::record! {
+    #[ravel(deny_unknown_fields)]
+    struct Checked { #[ravel(rename = "key", alias = "id")] id: Identifier }
+}
+
+fn checked<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M]) -> bool {
+    encoded::<Checked, N, M>(bytes, expected)
+}
+
+ravel::record! {
+    #[ravel(deny_unknown_fields)]
+    struct StrictUser {
+        #[ravel(alias = "uid")]
+        id: u8,
+        #[ravel(default = false)]
+        active: bool,
+    }
+}
+ravel::record! {
+    #[ravel(tag = "type")]
+    enum Wrapped {
+        End, Open(StrictUser), Numbers(ravel_json::Map<u32, 2>), Bad(u32), Unit(()),
+        More { user: StrictUser }, Nested(Inner),
+    }
+}
+
+fn wrapped<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M]) -> bool {
+    encoded::<Wrapped, N, M>(bytes, expected)
+}
+
+ravel::record! {
+    #[ravel(tag = "op")]
+    enum Inner { Create(StrictUser), Delete { id: u8 } }
+}
+
+fn newtypes() -> u8 {
+    if !wrapped(b"{\"op\":\"Create\",\"type\":\"Nested\",\"id\":1}", b"{\"type\":\"Nested\",\"op\":\"Create\",\"id\":1,\"active\":false}") { return 224; }
+    if !wrapped(b"{\"op\":\"Delete\",\"type\":\"Nested\",\"id\":2}", b"{\"type\":\"Nested\",\"op\":\"Delete\",\"id\":2}") { return 225; }
+    if !wrapped(b"{\"op\":\"Create\",\"type\":\"Nested\",\"id\":1,\"extra\":2}", b"") { return 226; }
+    if !wrapped(b"{\"type\":\"Open\",\"uid\":7}", b"{\"type\":\"Open\",\"id\":7,\"active\":false}") { return 210; }
+    if !wrapped(b"{\"id\":1,\"type\":\"Open\",\"extra\":1}", b"") { return 211; }
+    if !wrapped(b"{\"a\":1,\"type\":\"Numbers\",\"b\":2}", b"{\"type\":\"Numbers\",\"a\":1,\"b\":2}") { return 212; }
+    if !wrapped(b"{\"type\":\"Numbers\"}", b"{\"type\":\"Numbers\"}") { return 213; }
+    if !wrapped(b"{\"type\":\"Bad\",\"n\":7}", b"") { return 214; }
+    if !wrapped(b"{\"type\":\"Unit\"}", b"{\"type\":\"Unit\"}") { return 215; }
+    if !wrapped(b"{\"type\":\"Unit\",\"x\":1}", b"") { return 216; }
+    if !wrapped(b"[\"Open\",4,false]", b"{\"type\":\"Open\",\"id\":4,\"active\":false}") { return 217; }
+    if !wrapped(b"[\"Open\",4]", b"{\"type\":\"Open\",\"id\":4,\"active\":false}") { return 218; }
+    if !wrapped(b"[\"Open\",{\"id\":1}]", b"") { return 219; }
+    if !wrapped(b"[\"Numbers\",1]", b"") { return 220; }
+    if !wrapped(b"[\"Unit\"]", b"") { return 221; }
+    if !wrapped(b"{\"type\":\"Open\",\"id\":1,\"type\":\"Open\"}", b"") { return 222; }
+    if !wrapped(b"{\"type\":\"Numbers\",\"x\":0,\"y\":1,\"z\":2}", b"") { return 223; }
+    0
+}
+
+ravel::record! {
+    #[ravel(rename_all = "lowercase")]
+    struct Style0 { user_id: u8 }
+}
+ravel::record! {
+    #[ravel(rename_all = "UPPERCASE")]
+    struct Style1 { user_id: u8 }
+}
+ravel::record! {
+    #[ravel(rename_all = "PascalCase")]
+    struct Style2 { user_id: u8 }
+}
+ravel::record! {
+    #[ravel(rename_all = "camelCase")]
+    struct Style3 { user_id: u8 }
+}
+ravel::record! {
+    #[ravel(rename_all = "snake_case")]
+    struct Style4 { user_id: u8 }
+}
+ravel::record! {
+    #[ravel(rename_all = "SCREAMING_SNAKE_CASE")]
+    struct Style5 { user_id: u8 }
+}
+ravel::record! {
+    #[ravel(rename_all = "kebab-case")]
+    struct Style6 { user_id: u8 }
+}
+ravel::record! {
+    #[ravel(rename_all = "SCREAMING-KEBAB-CASE")]
+    struct Style7 { user_id: u8 }
+}
+
+fn rename_rules() -> u8 {
+    if !encoded::<Style0, 13, 13>(b"{\"user_id\":7}", b"{\"user_id\":7}") { return 231; }
+    if !encoded::<Style1, 13, 13>(b"{\"USER_ID\":7}", b"{\"USER_ID\":7}") { return 232; }
+    if !encoded::<Style2, 12, 12>(b"{\"UserId\":7}", b"{\"UserId\":7}") { return 233; }
+    if !encoded::<Style3, 12, 12>(b"{\"userId\":7}", b"{\"userId\":7}") { return 234; }
+    if !encoded::<Style4, 13, 13>(b"{\"user_id\":7}", b"{\"user_id\":7}") { return 235; }
+    if !encoded::<Style5, 13, 13>(b"{\"USER_ID\":7}", b"{\"USER_ID\":7}") { return 236; }
+    if !encoded::<Style6, 13, 13>(b"{\"user-id\":7}", b"{\"user-id\":7}") { return 237; }
+    if !encoded::<Style7, 13, 13>(b"{\"USER-ID\":7}", b"{\"USER-ID\":7}") { return 238; }
+    if !profile(b"{\"userId\":7,\"seen\":3}", b"{\"userId\":7,\"seen\":3}") { return 239; }
+    if !profile(b"{\"old\":7,\"seen\":3,\"retryCount\":1}", b"{\"userId\":7,\"seen\":3,\"retryCount\":1}") { return 240; }
+    if !profile(b"{\"user_id\":7,\"seen\":3}", b"") { return 241; }
+    if !profile(b"{\"userId\":7,\"old\":7,\"seen\":3}", b"") { return 242; }
+    if !profile(b"[7,3,0]", b"{\"userId\":7,\"seen\":3}") { return 243; }
+    0
+}
+
+ravel::record! {
+    #[ravel(deny_unknown_fields, rename_all = "camelCase")]
+    struct Profile {
+        #[ravel(alias = "old")]
+        user_id: u8,
+        #[ravel(rename = "seen")]
+        seen_count: u8,
+        #[ravel(skip_serializing_if = no_retries, default = 0)]
+        retry_count: u8,
+    }
+}
+
+fn no_retries(n: &u8) -> bool { *n == 0 }
+
+fn profile<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M]) -> bool {
+    encoded::<Profile, N, M>(bytes, expected)
+}
+
+ravel::record! {
+    #[ravel(rename_all = "lowercase")]
+    enum EventStyle0 { HTTP2Ready }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "UPPERCASE")]
+    enum EventStyle1 { HTTP2Ready }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "PascalCase")]
+    enum EventStyle2 { HTTP2Ready }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "camelCase")]
+    enum EventStyle3 { HTTP2Ready }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "snake_case")]
+    enum EventStyle4 { HTTP2Ready }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "SCREAMING_SNAKE_CASE")]
+    enum EventStyle5 { HTTP2Ready }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "kebab-case")]
+    enum EventStyle6 { HTTP2Ready }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "SCREAMING-KEBAB-CASE")]
+    enum EventStyle7 { HTTP2Ready }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "snake_case")]
+    enum NamedAction { SetCount(u8), UserPair(u8, bool), OpenFile { file_id: u8 } }
+}
+
+ravel::record! {
+    #[ravel(tag = "type", rename_all = "kebab-case")]
+    enum Operation { CloseFile, ReadFile { file_id: u8 } }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "camelCase", tag = "kind", content = "value")]
+    enum MessageType { NoOp, SendID(u8), ValuePair(u8, bool), GoHome { is_ready: bool } }
+}
+
+fn variant_names() -> u8 {
+    let json = b"\"http2ready\"";
+    if !encoded::<EventStyle0, 12, 12>(json, json) { return 150; }
+    let json = b"\"HTTP2READY\"";
+    if !encoded::<EventStyle1, 12, 12>(json, json) { return 151; }
+    let json = b"\"HTTP2Ready\"";
+    if !encoded::<EventStyle2, 12, 12>(json, json) { return 152; }
+    let json = b"\"hTTP2Ready\"";
+    if !encoded::<EventStyle3, 12, 12>(json, json) { return 153; }
+    let json = b"\"h_t_t_p2_ready\"";
+    if !encoded::<EventStyle4, 16, 16>(json, json) { return 154; }
+    let json = b"\"H_T_T_P2_READY\"";
+    if !encoded::<EventStyle5, 16, 16>(json, json) { return 155; }
+    let json = b"\"h-t-t-p2-ready\"";
+    if !encoded::<EventStyle6, 16, 16>(json, json) { return 156; }
+    let json = b"\"H-T-T-P2-READY\"";
+    if !encoded::<EventStyle7, 16, 16>(json, json) { return 157; }
+    let json = b"{\"set_count\":2}";
+    if !encoded::<NamedAction, 15, 15>(json, json) { return 158; }
+    let json = b"{\"user_pair\":[3,true]}";
+    if !encoded::<NamedAction, 22, 22>(json, json) { return 159; }
+    let json = b"{\"open_file\":{\"file_id\":7}}";
+    if !encoded::<NamedAction, 27, 27>(json, json) { return 160; }
+    let json = b"{\"type\":\"close-file\"}";
+    if !encoded::<Operation, 21, 21>(json, json) { return 161; }
+    let json = b"{\"type\":\"read-file\",\"file_id\":4}";
+    if !encoded::<Operation, 32, 32>(json, json) { return 162; }
+    let json = b"{\"kind\":\"noOp\"}";
+    if !encoded::<MessageType, 15, 15>(json, json) { return 163; }
+    let json = b"{\"kind\":\"sendID\",\"value\":2}";
+    if !encoded::<MessageType, 27, 27>(json, json) { return 164; }
+    let json = b"{\"kind\":\"valuePair\",\"value\":[7,false]}";
+    if !encoded::<MessageType, 38, 38>(json, json) { return 165; }
+    let json = b"{\"kind\":\"goHome\",\"value\":{\"is_ready\":true}}";
+    if !encoded::<MessageType, 43, 43>(json, json) { return 166; }
+    if !encoded::<NamedAction, 14, 0>(b"{\"SetCount\":2}", b"") { return 170; }
+    if !encoded::<Operation, 20, 0>(b"{\"type\":\"CloseFile\"}", b"") { return 171; }
+    if !encoded::<MessageType, 15, 0>(b"{\"kind\":\"NoOp\"}", b"") { return 172; }
+    0
+}
+
+ravel::record! {
+    #[ravel(rename_all_fields = "kebab-case")]
+    enum FieldEvent { Idle, UserId(u8), UserPair(u8, bool), CreateUser { user_id: u8, is_admin: bool } }
+}
+
+ravel::record! {
+    #[ravel(tag = "type", rename_all_fields = "camelCase", rename_all = "snake_case")]
+    enum FieldCommand { CreateUser { user_id: u8, is_admin: core::option::Option<bool> }, NoOp }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "camelCase", content = "data", tag = "event_type", rename_all_fields = "SCREAMING_SNAKE_CASE")]
+    enum FieldMessage { SendMessage { room_id: u8 }, JoinRoom(u8) }
+}
+
+ravel::record! {
+    #[ravel(untagged, rename_all_fields = "PascalCase")]
+    enum FieldInput { SetUser { user_id: u8 }, SetName { name_id: u8 }, Number(u8) }
+}
+
+fn enum_fields() -> u8 {
+    let json = b"{\"CreateUser\":{\"user-id\":3,\"is-admin\":true}}";
+    if !encoded::<FieldEvent, 44, 44>(json, json) { return 180; }
+    let json = b"\"Idle\"";
+    if !encoded::<FieldEvent, 6, 6>(json, json) { return 181; }
+    let json = b"{\"UserId\":3}";
+    if !encoded::<FieldEvent, 12, 12>(json, json) { return 182; }
+    let json = b"{\"UserPair\":[4,true]}";
+    if !encoded::<FieldEvent, 21, 21>(json, json) { return 183; }
+    if !encoded::<FieldEvent, 23, 44>(b"{\"CreateUser\":[3,true]}", b"{\"CreateUser\":{\"user-id\":3,\"is-admin\":true}}") { return 184; }
+    if !encoded::<FieldEvent, 44, 0>(b"{\"CreateUser\":{\"user_id\":3,\"is_admin\":true}}", b"") { return 185; }
+    let json = b"{\"type\":\"create_user\",\"userId\":4,\"isAdmin\":true}";
+    if !encoded::<FieldCommand, 48, 48>(json, json) { return 186; }
+    if !encoded::<FieldCommand, 33, 48>(b"{\"userId\":2,\"type\":\"create_user\"}", b"{\"type\":\"create_user\",\"userId\":2,\"isAdmin\":null}") { return 187; }
+    let json = b"{\"type\":\"no_op\"}";
+    if !encoded::<FieldCommand, 16, 16>(json, json) { return 188; }
+    if !encoded::<FieldCommand, 34, 0>(b"{\"type\":\"create_user\",\"user_id\":1}", b"") { return 189; }
+    if !encoded::<FieldCommand, 35, 0>(b"{\"type\":\"create_user\",\"userId\":256}", b"") { return 190; }
+    if !encoded::<FieldCommand, 32, 0>(b"{\"type\":\"CreateUser\",\"userId\":1}", b"") { return 191; }
+    let json = b"{\"event_type\":\"sendMessage\",\"data\":{\"ROOM_ID\":8}}";
+    if !encoded::<FieldMessage, 49, 49>(json, json) { return 192; }
+    let json = b"{\"event_type\":\"joinRoom\",\"data\":9}";
+    if !encoded::<FieldMessage, 34, 34>(json, json) { return 193; }
+    if !encoded::<FieldMessage, 49, 0>(b"{\"event_type\":\"sendMessage\",\"data\":{\"room_id\":8}}", b"") { return 194; }
+    let json = b"{\"UserId\":9}";
+    if !encoded::<FieldInput, 12, 12>(json, json) { return 195; }
+    let json = b"{\"NameId\":1}";
+    if !encoded::<FieldInput, 12, 12>(json, json) { return 196; }
+    let json = b"7";
+    if !encoded::<FieldInput, 1, 1>(json, json) { return 197; }
+    if !encoded::<FieldInput, 13, 0>(b"{\"user_id\":9}", b"") { return 198; }
+    0
+}
+
+ravel::record! {
+    #[ravel(rename_all_fields = "kebab-case")]
+    enum Names {
+        V1, V2(bool),
+        V3 {
+            a_field: bool, another_field: bool,
+            #[ravel(rename = "last-field")]
+            yet_another_field: bool,
+        },
+        #[ravel(rename_all = "snake_case")]
+        V4 { a_field: bool },
+    }
+}
+
+ravel::record! {
+    enum WireNames {
+        #[ravel(rename = "idle")]
+        #[ravel(alias = "wait")]
+        NoOp,
+        #[ravel(alias = "num")]
+        Count(u8),
+        #[ravel(rename = "record")]
+        #[ravel(alias = "pair")]
+        WritePair(u8, bool),
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "op", rename_all = "snake_case", rename_all_fields = "camelCase")]
+    enum CommandName {
+        #[ravel(rename = "add")]
+        #[ravel(alias = "v1")]
+        #[ravel(rename_all = "kebab-case")]
+        CreateUser {
+            user_id: u8,
+            #[ravel(rename = "enabled")]
+            is_active: bool,
+        },
+        ReadUser { user_id: u8 },
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "type", content = "data", rename_all = "snake_case")]
+    enum TaggedName {
+        #[ravel(alias = "old")]
+        #[ravel(rename_all = "PascalCase")]
+        GetName { user_id: u8, #[ravel(rename = "n")] count: u8 },
+        #[ravel(rename = "end")]
+        StopNow,
+    }
+}
+
+ravel::record! {
+    #[ravel(untagged, rename_all_fields = "PascalCase")]
+    enum BareName {
+        #[ravel(rename_all = "camelCase")]
+        First { user_id: u8, #[ravel(rename = "ok")] is_valid: bool },
+        Second { user_id: u8 },
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "action", rename_all_fields = "camelCase")]
+    enum AliasTag {
+        Change {
+            #[ravel(alias = "uid")]
+            #[ravel(alias = "id")]
+            user_id: u8,
+            #[ravel(rename = "ok")]
+            #[ravel(alias = "enabled")]
+            is_valid: bool,
+        },
+    }
+}
+
+ravel::record! {
+    #[ravel(untagged)]
+    enum AliasChoice {
+        First { #[ravel(alias = "id")] uid: u8 },
+        Other { fallback: bool },
+    }
+}
+
+ravel::record! {
+    enum AliasExternal {
+        Named { #[ravel(alias = "id")] uid: u8 },
+    }
+}
+
+ravel::record! {
+    #[ravel(content = "data", tag = "type")]
+    enum AliasAdjacent {
+        Named { #[ravel(alias = "id")] uid: u8 },
+    }
+}
+
+fn overrides() -> u8 {
+    let json = b"{\"V3\":{\"a-field\":true,\"another-field\":false,\"last-field\":true}}";
+    if !encoded::<Names, 63, 63>(json, json) { return 199; }
+    let json = b"{\"V4\":{\"a_field\":true}}";
+    if !encoded::<Names, 23, 23>(json, json) { return 200; }
+    if !encoded::<Names, 23, 0>(b"{\"V4\":{\"a-field\":true}}",
+        b"") { return 201; }
+    if !encoded::<Names, 70, 0>(b"{\"V3\":{\"a-field\":true,\"another-field\":false,\"yet-another-field\":true}}",
+        b"") { return 202; }
+    if !encoded::<WireNames, 6, 6>(b"\"wait\"",
+        b"\"idle\"") { return 203; }
+    let json = b"\"idle\"";
+    if !encoded::<WireNames, 6, 6>(json, json) { return 204; }
+    if !encoded::<WireNames, 6, 0>(b"\"NoOp\"",
+        b"") { return 205; }
+    if !encoded::<WireNames, 9, 11>(b"{\"num\":3}",
+        b"{\"Count\":3}") { return 206; }
+    if !encoded::<WireNames, 17, 19>(b"{\"pair\":[1,true]}",
+        b"{\"record\":[1,true]}") { return 207; }
+    if !encoded::<CommandName, 38, 39>(b"{\"op\":\"v1\",\"user-id\":3,\"enabled\":true}",
+        b"{\"op\":\"add\",\"user-id\":3,\"enabled\":true}") { return 208; }
+    let json = b"{\"op\":\"read_user\",\"userId\":4}";
+    if !encoded::<CommandName, 29, 29>(json, json) { return 209; }
+    if !encoded::<CommandName, 47, 0>(b"{\"op\":\"create_user\",\"user-id\":3,\"enabled\":true}",
+        b"") { return 210; }
+    if !encoded::<CommandName, 38, 0>(b"{\"op\":\"add\",\"userId\":3,\"enabled\":true}",
+        b"") { return 211; }
+    if !encoded::<CommandName, 41, 0>(b"{\"op\":\"add\",\"user-id\":3,\"is-active\":true}",
+        b"") { return 212; }
+    if !encoded::<TaggedName, 40, 45>(b"{\"type\":\"old\",\"data\":{\"UserId\":3,\"n\":1}}",
+        b"{\"type\":\"get_name\",\"data\":{\"UserId\":3,\"n\":1}}") { return 213; }
+    let json = b"{\"type\":\"end\"}";
+    if !encoded::<TaggedName, 14, 14>(json, json) { return 214; }
+    if !encoded::<TaggedName, 19, 0>(b"{\"type\":\"stop_now\"}",
+        b"") { return 215; }
+    let json = b"{\"userId\":4,\"ok\":true}";
+    if !encoded::<BareName, 22, 22>(json, json) { return 216; }
+    let json = b"{\"UserId\":3}";
+    if !encoded::<BareName, 12, 12>(json, json) { return 217; }
+    if !encoded::<BareName, 28, 0>(b"{\"userId\":1,\"isValid\":false}",
+        b"") { return 218; }
+    if !encoded::<AliasTag, 42, 40>(b"{\"action\":\"Change\",\"uid\":9,\"enabled\":true}",
+        b"{\"action\":\"Change\",\"userId\":9,\"ok\":true}") { return 219; }
+    if !encoded::<AliasTag, 36, 40>(b"{\"action\":\"Change\",\"id\":9,\"ok\":true}",
+        b"{\"action\":\"Change\",\"userId\":9,\"ok\":true}") { return 220; }
+    if !encoded::<AliasTag, 44, 0>(b"{\"action\":\"Change\",\"id\":9,\"uid\":9,\"ok\":true}",
+        b"") { return 221; }
+    if !encoded::<AliasTag, 47, 0>(b"{\"action\":\"Change\",\"id\":9,\"userId\":9,\"ok\":true}",
+        b"") { return 222; }
+    if !encoded::<AliasTag, 53, 0>(b"{\"action\":\"Change\",\"uid\":9,\"ok\":true,\"enabled\":false}",
+        b"") { return 223; }
+    if !encoded::<AliasChoice, 24, 9>(b"{\"id\":4,\"fallback\":true}",
+        b"{\"uid\":4}") { return 224; }
+    if !encoded::<AliasChoice, 33, 18>(b"{\"id\":4,\"uid\":5,\"fallback\":false}",
+        b"{\"fallback\":false}") { return 225; }
+    if !encoded::<AliasChoice, 16, 0>(b"{\"id\":4,\"uid\":4}",
+        b"") { return 226; }
+    if !encoded::<AliasExternal, 18, 19>(b"{\"Named\":{\"id\":5}}",
+        b"{\"Named\":{\"uid\":5}}") { return 227; }
+    if !encoded::<AliasAdjacent, 32, 33>(b"{\"type\":\"Named\",\"data\":{\"id\":5}}",
+        b"{\"type\":\"Named\",\"data\":{\"uid\":5}}") { return 228; }
+    0
+}
+
+fn omit_zero(v: &u8) -> bool { *v == 0 }
+
+ravel::record! {
+    enum SaveRequest {
+        Save {
+            #[ravel(skip_serializing)]
+            pin: u8,
+            #[ravel(skip_deserializing = 5)]
+            server: u8,
+            #[ravel(rename = "n")]
+            #[ravel(alias = "old")]
+            #[ravel(skip_serializing_if = omit_zero, default = 0)]
+            amount: u8,
+            #[ravel(default = 5)]
+            cost: u8,
+        },
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "kind")]
+    enum SaveCommand {
+        Save {
+            #[ravel(skip = 0)]
+            cache: u8,
+            #[ravel(skip_serializing)]
+            pin: u8,
+            #[ravel(skip_deserializing = 5)]
+            server: u8,
+            #[ravel(skip_serializing_if = omit_zero, default = 0)]
+            n: u8,
+            #[ravel(default = 5)]
+            cost: u8,
+        },
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "kind", content = "data")]
+    enum SaveMessage {
+        Save {
+            #[ravel(skip_serializing)]
+            pin: u8,
+            #[ravel(skip_deserializing = 5)]
+            server: u8,
+            #[ravel(skip_serializing_if = omit_zero, default = 0)]
+            n: u8,
+            #[ravel(default = 5)]
+            cost: u8,
+        },
+    }
+}
+
+ravel::record! {
+    #[ravel(untagged)]
+    enum SaveInput {
+        Save {
+            #[ravel(skip_serializing)]
+            pin: u8,
+            #[ravel(skip_deserializing = 5)]
+            server: u8,
+            #[ravel(skip_serializing_if = omit_zero, default = 0)]
+            n: u8,
+            #[ravel(default = 5)]
+            cost: u8,
+        },
+        Other { fallback: bool },
+    }
+}
+
+fn variant_defaults() -> u8 {
+    if !encoded::<SaveRequest, 18, 30>(
+        b"{\"Save\":{\"pin\":1}}", b"{\"Save\":{\"server\":5,\"cost\":5}}"
+    ) { return 110; }
+    if !encoded::<SaveRequest, 26, 36>(
+        b"{\"Save\":{\"pin\":1,\"old\":2}}", b"{\"Save\":{\"server\":5,\"n\":2,\"cost\":5}}"
+    ) { return 111; }
+    if !encoded::<SaveRequest, 32, 0>(
+        b"{\"Save\":{\"pin\":1,\"n\":3,\"old\":4}}", b""
+    ) { return 112; }
+    if !encoded::<SaveRequest, 12, 30>(
+        b"{\"Save\":[1]}", b"{\"Save\":{\"server\":5,\"cost\":5}}"
+    ) { return 113; }
+    if !encoded::<SaveRequest, 18, 0>(
+        b"{\"Save\":[1,2,3,4]}", b""
+    ) { return 114; }
+    if !encoded::<SaveCommand, 23, 35>(
+        b"{\"kind\":\"Save\",\"pin\":1}", b"{\"kind\":\"Save\",\"server\":5,\"cost\":5}"
+    ) { return 115; }
+    if !encoded::<SaveCommand, 50, 35>(
+        b"{\"kind\":\"Save\",\"pin\":1,\"cache\":false,\"server\":\"x\"}", b"{\"kind\":\"Save\",\"server\":5,\"cost\":5}"
+    ) { return 116; }
+    if !encoded::<SaveCommand, 10, 35>(
+        b"[\"Save\",1]", b"{\"kind\":\"Save\",\"server\":5,\"cost\":5}"
+    ) { return 117; }
+    if !encoded::<SaveCommand, 14, 41>(
+        b"[\"Save\",1,2,3]", b"{\"kind\":\"Save\",\"server\":5,\"n\":2,\"cost\":3}"
+    ) { return 118; }
+    if !encoded::<SaveCommand, 16, 0>(
+        b"[\"Save\",1,2,3,4]", b""
+    ) { return 119; }
+    if !encoded::<SaveMessage, 32, 44>(
+        b"{\"kind\":\"Save\",\"data\":{\"pin\":1}}", b"{\"kind\":\"Save\",\"data\":{\"server\":5,\"cost\":5}}"
+    ) { return 120; }
+    if !encoded::<SaveMessage, 38, 44>(
+        b"{\"kind\":\"Save\",\"data\":{\"pin\":1,\"n\":0}}", b"{\"kind\":\"Save\",\"data\":{\"server\":5,\"cost\":5}}"
+    ) { return 121; }
+    if !encoded::<SaveMessage, 47, 44>(
+        b"{\"kind\":\"Save\",\"data\":{\"pin\":1,\"n\":0,\"cost\":0}}", b"{\"kind\":\"Save\",\"data\":{\"server\":5,\"cost\":0}}"
+    ) { return 122; }
+    if !encoded::<SaveMessage, 26, 0>(
+        b"{\"kind\":\"Save\",\"data\":[1]}", b""
+    ) { return 123; }
+    if !encoded::<SaveInput, 9, 21>(
+        b"{\"pin\":1}", b"{\"server\":5,\"cost\":5}"
+    ) { return 124; }
+    if !encoded::<SaveInput, 34, 17>(
+        b"{\"pin\":1,\"n\":null,\"fallback\":true}", b"{\"fallback\":true}"
+    ) { return 125; }
+    if !encoded::<SaveInput, 18, 0>(
+        b"{\"pin\":1,\"n\":null}", b""
+    ) { return 126; }
+    if !encoded::<SaveInput, 15, 21>(
+        b"{\"pin\":1,\"n\":0}", b"{\"server\":5,\"cost\":5}"
+    ) { return 127; }
+    0
+}
+
+ravel::record! {
+    #[ravel(rename_all = "snake_case")]
+    enum WireMode {
+        #[ravel(rename(serialize = "current", deserialize = "legacy"))]
+        #[ravel(alias = "v1")]
+        Update(u8),
+        #[ravel(rename(serialize = "end"))]
+        CloseFile,
+        #[ravel(rename(deserialize = "open"))]
+        OpenFile,
+        #[ravel(skip)]
+        Private,
+        #[ravel(skip_serializing)]
+        Input(u8),
+        #[ravel(skip_deserializing)]
+        Output { id: u8 },
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "type")]
+    enum InternalMode {
+        #[ravel(skip_serializing)]
+        Local { id: u8 },
+        #[ravel(rename(deserialize = "old", serialize = "new"))]
+        Change { id: u8 },
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "type", content = "item")]
+    enum AdjacentMode {
+        #[ravel(alias = "legacy")]
+        #[ravel(skip_deserializing)]
+        Write(u8, bool),
+        #[ravel(skip)]
+        Hidden,
+        Read(u8),
+    }
+}
+
+ravel::record! {
+    #[ravel(untagged)]
+    enum BareMode {
+        #[ravel(skip)]
+        Hidden(u8),
+        #[ravel(skip_deserializing)]
+        Send(u8),
+        Receive(u8),
+    }
+}
+
+fn blocked<T: Serialize + Drop>(value: &T) -> bool {
+    let mut b = [99u8; 64];
+    match to_writer(value, &mut b) {
+        Err(Error { offset: 0, kind: Kind::Schema(ravel::Error::UnknownVariant), .. }) => b[0] == 99,
+        _ => false,
+    }
+}
+
+fn wire_modes() -> u8 {
+    if !blocked(&WireMode::Private) || !blocked(&WireMode::Input(1)) { return 181; }
+    if !blocked(&InternalMode::Local { id: 1 }) || !blocked(&AdjacentMode::Hidden) { return 182; }
+    let mut doc = Document::<16, 96>::new();
+    match from_slice(b"2", 1, &mut doc) { Ok(BareMode::Receive(2)) => {}, _ => return 183 }
+    let mut buf = [0u8; 32];
+    match to_writer(&BareMode::Send(3), &mut buf) { Ok(1) => if buf[0] != b'3' { return 184; }, _ => return 185 }
+    if !encoded::<WireMode, 12, 13>(b"{\"legacy\":2}", b"{\"current\":2}") { return 186; }
+    if !encoded::<WireMode, 8, 13>(b"{\"v1\":3}", b"{\"current\":3}") { return 187; }
+    if !encoded::<WireMode, 13, 0>(b"{\"current\":3}", b"") { return 188; }
+    if !encoded::<WireMode, 12, 5>(b"\"close_file\"", b"\"end\"") { return 189; }
+    if !encoded::<WireMode, 6, 11>(b"\"open\"", b"\"open_file\"") { return 190; }
+    if !encoded::<WireMode, 11, 0>(b"\"open_file\"", b"") { return 191; }
+    if !encoded::<WireMode, 9, 0>(b"\"private\"", b"") { return 192; }
+    if !encoded::<WireMode, 19, 0>(b"{\"output\":{\"id\":1}}", b"") { return 193; }
+    if !encoded::<InternalMode, 21, 21>(b"{\"type\":\"old\",\"id\":7}", b"{\"type\":\"new\",\"id\":7}") { return 194; }
+    if !encoded::<AdjacentMode, 33, 0>(b"{\"type\":\"legacy\",\"item\":[1,true]}", b"") { return 195; }
+    0
+}
+
+// Serde test_annotations.rs defaults and skipped tuple positions.
+ravel::record! {
+    struct Defaults(pub u8, #[ravel(default = 0)] u8, #[ravel(default = 123)] pub u8);
+}
+ravel::record! {
+    enum Positions {
+        Tuple(u8, #[ravel(default = 0)] u8, #[ravel(default = 123)] u8),
+        Mask(#[ravel(skip = 7)] u8, u8, #[ravel(skip_serializing_if = omit_zero, default = 0)] u8),
+    }
+}
+ravel::record! {
+    #[ravel(tag = "t", content = "c")]
+    enum AdjPositions {
+        Tuple(u8, #[ravel(skip_deserializing = 8)] u8, #[ravel(skip_serializing, default = 9)] u8),
+    }
+}
+ravel::record! {
+    #[ravel(untagged)]
+    enum Choices {
+        Numbers(u8, #[ravel(default = 3)] u8),
+        Check(u8, bool, #[ravel(skip = 0)] u8),
+    }
+}
+
+fn tuple_fields() -> u8 {
+    if !encoded::<Defaults, 3, 9>(b"[1]", b"[1,0,123]") { return 191; }
+    if !encoded::<Defaults, 7, 7>(b"[1,2,3]", b"[1,2,3]") { return 192; }
+    if !encoded::<Defaults, 2, 0>(b"[]", b"") { return 193; }
+    if !encoded::<Defaults, 8, 0>(b"[1,null]", b"") { return 194; }
+    if !encoded::<Defaults, 9, 0>(b"[1,2,3,4]", b"") { return 195; }
+    if !encoded::<Positions, 13, 19>(b"{\"Tuple\":[1]}", b"{\"Tuple\":[1,0,123]}") { return 196; }
+    if !encoded::<Positions, 14, 12>(b"{\"Mask\":[2,0]}", b"{\"Mask\":[2]}") { return 197; }
+    if !encoded::<Positions, 14, 14>(b"{\"Mask\":[2,5]}", b"{\"Mask\":[2,5]}") { return 198; }
+    if !encoded::<AdjPositions, 21, 23>(b"{\"t\":\"Tuple\",\"c\":[2]}", b"{\"t\":\"Tuple\",\"c\":[2,8]}") { return 199; }
+    if !encoded::<Choices, 3, 5>(b"[2]", b"[2,3]") { return 200; }
+    if !encoded::<Choices, 8, 8>(b"[2,true]", b"[2,true]") { return 201; }
+    if !encoded::<Choices, 7, 0>(b"[2,3,4]", b"") { return 202; }
+    0
+}
+
+ravel::record! {
+    enum Mixed {
+        Known(u8),
+        #[ravel(untagged)]
+        Pair(u8, bool),
+        #[ravel(untagged)]
+        Raw(u8),
+        #[ravel(untagged)]
+        Empty,
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "t", rename_all = "lowercase")]
+    enum MixedInternal {
+        Known { n: u8 },
+        #[ravel(untagged)]
+        Legacy { n: u8 },
+        #[ravel(untagged)]
+        Raw(u8),
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "t", content = "c")]
+    enum MixedAdjacent {
+        Known(u8),
+        #[ravel(untagged)]
+        Legacy { c: bool },
+        #[ravel(untagged)]
+        Raw(u8),
+    }
+}
+
+fn partial() -> u8 {
+    if !encoded::<Mixed, _, _>(b"{\"Known\":7}", b"{\"Known\":7}") { return 201; }
+    if !encoded::<Mixed, _, _>(b"[1,true]", b"[1,true]") { return 202; }
+    if !encoded::<Mixed, _, _>(b"42", b"42") { return 203; }
+    if !encoded::<Mixed, _, _>(b"null", b"null") { return 204; }
+    if !encoded::<Mixed, _, _>(b"{\"Raw\":42}", b"") { return 205; }
+    if !encoded::<MixedInternal, _, _>(b"{\"n\":3,\"t\":\"known\"}", b"{\"t\":\"known\",\"n\":3}") { return 206; }
+    if !encoded::<MixedInternal, _, _>(b"{\"n\":3,\"t\":\"odd\"}", b"{\"n\":3}") { return 207; }
+    if !encoded::<MixedInternal, _, _>(b"42", b"42") { return 208; }
+    if !encoded::<MixedAdjacent, _, _>(b"{\"t\":\"Known\",\"c\":7}", b"{\"t\":\"Known\",\"c\":7}") { return 209; }
+    if !encoded::<MixedAdjacent, _, _>(b"{\"t\":\"Known\",\"c\":true}", b"{\"c\":true}") { return 210; }
+    if !encoded::<MixedAdjacent, _, _>(b"42", b"42") { return 211; }
+    if !encoded::<MixedAdjacent, _, _>(b"false", b"") { return 212; }
+    0
+}
+
+ravel::record! {
+    enum ExternalOther {
+        Unit,
+        Known(u8),
+        #[ravel(other)]
+        Other,
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "t", rename_all = "lowercase")]
+    enum InternalOther {
+        #[ravel(alias = "old")]
+        Known { n: u8 },
+        #[ravel(other)]
+        Other,
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "t", content = "c")]
+    enum AdjacentOther {
+        Known(u8),
+        #[ravel(rename = "unknown")]
+        #[ravel(other)]
+        Other,
+    }
+}
+
+fn catch_all() -> u8 {
+    if !encoded::<ExternalOther, _, _>(b"\"Unit\"", b"\"Unit\"") { return 213; }
+    if !encoded::<ExternalOther, _, _>(b"\"New\"", b"\"Other\"") { return 214; }
+    if !encoded::<ExternalOther, _, _>(b"{\"New\":null}", b"\"Other\"") { return 215; }
+    if !encoded::<ExternalOther, _, _>(b"{\"New\":1}", b"") { return 216; }
+    if !encoded::<InternalOther, _, _>(b"{\"t\":\"old\",\"n\":7}", b"{\"t\":\"known\",\"n\":7}") { return 217; }
+    if !encoded::<InternalOther, _, _>(b"{\"t\":\"future\",\"n\":7}", b"{\"t\":\"other\"}") { return 218; }
+    if !encoded::<InternalOther, _, _>(b"{\"t\":\"known\"}", b"") { return 219; }
+    if !encoded::<InternalOther, _, _>(b"{\"n\":7}", b"") { return 220; }
+    if !encoded::<AdjacentOther, _, _>(b"{\"t\":\"new\"}", b"{\"t\":\"unknown\"}") { return 221; }
+    if !encoded::<AdjacentOther, _, _>(b"[\"new\",null]", b"{\"t\":\"unknown\"}") { return 222; }
+    if !encoded::<AdjacentOther, _, _>(b"{\"c\":7,\"t\":\"new\"}", b"") { return 223; }
+    if !encoded::<AdjacentOther, _, _>(b"{\"t\":\"Known\",\"c\":null}", b"") { return 224; }
+    0
+}
+
+mod slot;
+
+ravel::record! { struct Index(#[ravel(with = slot)] pub u8); }
+ravel::record! { struct Shift(#[ravel(serialize_with = slot::serialize)] u8); }
+ravel::record! { struct Unshift(#[ravel(deserialize_with = slot::deserialize)] u8); }
+ravel::record! {
+    struct Both(#[ravel(serialize_with = slot::serialize, deserialize_with = slot::deserialize)] u8);
+}
+
+ravel::record! {
+    #[ravel(rename_all = "camelCase", deny_unknown_fields)]
+    struct Slots {
+        #[ravel(with = slot, alias = "x")]
+        first_slot: u8,
+        #[ravel(deserialize_with = slot::deserialize, rename = "y", default = 8)]
+        next: u8,
+        #[ravel(serialize_with = slot::serialize, default = 7)]
+        third: u8,
+    }
+}
+
+fn slots<const N: usize, const M: usize>(src: &[u8; N], dst: &[u8; M]) -> bool {
+    encoded::<Slots, N, M>(src, dst)
+}
+
+ravel::record! {
+    struct Indices(
+        #[ravel(with = slot)] u8,
+        #[ravel(serialize_with = slot::serialize)] u8,
+        #[ravel(deserialize_with = slot::deserialize, default = 7)] u8,
+    );
+}
+ravel::record! {
+    enum Offset {
+        Row {
+            #[ravel(alias = "i")]
+            #[ravel(with = slot)]
+            index: u8,
+            #[ravel(deserialize_with = slot::deserialize, default = 8)]
+            next: u8,
+        },
+        Pair(#[ravel(with = slot)] u8, #[ravel(with = slot, default = 0)] u8),
+    }
+}
+ravel::record! {
+    #[ravel(untagged)]
+    enum Choice {
+        Pair(#[ravel(with = slot)] u8, u8),
+        Raw(u8, u8),
+    }
+}
+fn hooks() -> u8 {
+    if !encoded::<Offset, _, _>(b"{\"Row\":{\"i\":1}}", b"{\"Row\":{\"index\":1,\"next\":8}}") { return 17; }
+    if !encoded::<Offset, _, _>(b"{\"Row\":[1,3]}", b"{\"Row\":{\"index\":1,\"next\":2}}") { return 18; }
+    if !encoded::<Offset, _, _>(b"{\"Row\":{\"index\":0}}", b"") { return 19; }
+    if !encoded::<Index, _, _>(b"255", b"255") || !encoded::<Both, _, _>(b"1", b"1") { return 17; }
+    if !encoded::<Index, _, _>(b"0", b"") || !encoded::<Index, _, _>(b"[1]", b"") { return 18; }
+    if !encoded::<Shift, _, _>(b"7", b"8") || !encoded::<Unshift, _, _>(b"7", b"6") { return 19; }
+    if !encoded::<Indices, _, _>(b"[2,3,4]", b"[2,4,3]") { return 11; }
+    if !encoded::<Indices, _, _>(b"[1,1]", b"[1,2,7]") { return 12; }
+    if !encoded::<Indices, _, _>(b"[1,1,0]", b"") { return 13; }
+    if !encoded::<Offset, _, _>(b"{\"Pair\":[1]}", b"{\"Pair\":[1,1]}") { return 14; }
+    if !encoded::<Offset, _, _>(b"{\"Pair\":[0,1]}", b"") { return 15; }
+    if !encoded::<Choice, _, _>(b"[0,5]", b"[0,5]") { return 16; }
+    if !slots(b"{\"x\":1}", b"{\"firstSlot\":1,\"y\":8,\"third\":8}") { return 1; }
+    if !slots(b"[255,1,0]", b"{\"firstSlot\":255,\"y\":0,\"third\":1}") { return 2; }
+    if !slots(b"{\"firstSlot\":1,\"x\":2}", b"") || !slots(b"{}", b"") { return 3; }
+    if !slots(b"{\"x\":1,\"other\":1}", b"") || !slots(b"[1,null]", b"") { return 4; }
+    let mut doc = Document::<32, 128>::new();
+    match from_slice::<Slots, 7, 32, 128>(b"{\"x\":0}", 7, &mut doc) {
+        Err(e) => if !e.is_data() || e.path().len() != 1 || e.path().as_bytes()[0] != 120 { return 5; },
+        Ok(_) => return 6,
+    }
+    let mut buf = [0u8; 64];
+    match to_writer(&Slots { first_slot: 255, next: 0, third: 0 }, &mut buf) {
+        Err(e) => if e.is_data() { 0 } else { 7 }, Ok(_) => 8,
+    }
 }
