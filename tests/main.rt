@@ -1,3 +1,4 @@
+mod map;
 mod numbers;
 mod buffers;
 mod streams;
@@ -79,6 +80,8 @@ fn round_trip() -> u8 {
 }
 
 fn main() -> u8 {
+    let code = map::test();
+    if code != 0 { return code; }
     let code = numbers::run();
     if code != 0 { return code; }
     let code = buffers::run();

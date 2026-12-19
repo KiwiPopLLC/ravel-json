@@ -138,3 +138,37 @@ Call `doc.sort_all_objects()` on a complete document before writing it to sort k
 Use `serialize_entry` or `serialize_key` followed by `serialize_value` inside a map. Boolean and finite numeric keys become strings. Null and compound keys are rejected. Direct scalar writes still require string keys.
 
 `Deserializer::from_slice(input, len)` and `from_str` support sequential `deserialize(&mut doc)` calls and `end()`. Convert to a typed stream with `into_iter::<u8, 16, 64>(&mut doc)` for an 8-bit integer and a document with 16 nodes and 64 payload bytes. `next()` returns `core::Option<Result<T, Error>>`. A schema error stops this iterator and leaves its byte offset at the start of the rejected value. The existing `StreamDeserializer::next_as` supports recovery after a schema mismatch.
+
+## Mutable maps
+
+`ravel_json::Map<T, N>` uses insertion order like serde_json with
+`preserve_order`. Keys are UTF-8 `ravel::Text` values up to 128 bytes.
+Specify a copyable value type for typed decoding. For mixed values,
+`Map::from_object(&root)` copies the keys and borrows the values from
+a parsed document. The document must outlive the map.
+
+```rattle
+let mut doc = ravel_json::Document::<16, 64>::new();
+let input = b"{\"a\":1,\"b\":2,\"a\":3}";
+let mut map: ravel_json::Map<u32, 3> =
+    match ravel_json::from_slice(input, 19, &mut doc) {
+        Ok(m) => m, Err(_) => return 1,
+    };
+let a = match ravel::Text::from_bytes(b"a", 1) {
+    Ok(k) => k, Err(_) => return 2,
+};
+match map.entry(a).or_insert(0) {
+    Ok(v) => *v += 1, Err(_) => return 3,
+}
+```
+
+The example leaves `a` at 4. Duplicate keys replace the value in its
+original position, including when all N slots are occupied. The separate
+`ravel::Map` type continues to reject duplicates. Use `shift_remove` to
+preserve order, or `remove` and `swap_remove` to move the last entry into
+the removed slot. `sort_keys` sorts only the current object. The iterators
+returned by `keys`, `values` and `iter` work in both directions.
+
+Lookups scan at most N slots. `append` uses a temporary copy of the
+destination and leaves both inputs unchanged on capacity failure.
+For compiled examples see [the map tests](tests/map.rt).

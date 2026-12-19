@@ -1,4 +1,6 @@
 //! JSON values, typed decoding, streaming and serialization in caller storage.
+pub mod map;
+pub use map::Map;
 mod read;
 pub use read::{parse, decode, parse_value, from_slice, Deserializer, TypedStream, StreamDeserializer};
 pub use read::from_slice as from_str;

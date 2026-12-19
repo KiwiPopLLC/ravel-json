@@ -1,0 +1,265 @@
+//! Mutable typed JSON objects with serde_json's preserve_order semantics.
+use ravel::{Text, Sequence, Error, Serialize, Serializer, Deserialize, Deserializer, Kind};
+use core::Option::{Some, None};
+
+#[derive(Copy)]
+pub struct Map<T, const N: usize> { pairs: Sequence<(Text, T), N> }
+
+impl<T: core::Copy, const N: usize> Map<T, N> {
+    pub fn new() -> Self { Map { pairs: Sequence::new() } }
+    pub fn len(&self) -> usize { self.pairs.len() }
+    pub fn is_empty(&self) -> bool { self.pairs.is_empty() }
+    pub fn clear(&mut self) { self.pairs.clear(); }
+
+    fn index(&self, key: &Text) -> usize {
+        let mut i = 0usize;
+        while i < self.len() {
+            if let Ok(pair) = self.pairs.get(i) {
+                if key.same(&pair.0) { return i; }
+            }
+            i += 1;
+        }
+        self.len()
+    }
+
+    pub fn contains_key(&self, key: &Text) -> bool { self.index(key) < self.len() }
+
+    pub fn get_key_value(&self, key: &Text) -> core::Option<&(Text, T)> {
+        match self.pairs.get(self.index(key)) { Ok(pair) => Some(pair), _ => None }
+    }
+
+    pub fn get(&self, key: &Text) -> core::Option<&T> {
+        match self.get_key_value(key) { Some(pair) => Some(&pair.1), None => None }
+    }
+
+    pub fn get_mut(&mut self, key: &Text) -> core::Option<&mut T> {
+        let at = self.index(key);
+        match self.pairs.get_mut(at) { Ok(pair) => Some(&mut pair.1), _ => None }
+    }
+
+    /// Replacing an existing member never needs another slot.
+    pub fn insert(&mut self, key: Text, value: T) -> Result<core::Option<T>, Error> {
+        let at = self.index(&key);
+        if at < self.len() {
+            let pair = match self.pairs.get_mut(at) { Ok(v) => v, Err(e) => return Err(e) };
+            let old = pair.1;
+            pair.1 = value;
+            return Ok(Some(old));
+        }
+        match self.pairs.push((key, value)) { Ok(()) => Ok(None), Err(e) => Err(e) }
+    }
+
+    pub fn swap_remove_entry(&mut self, key: &Text) -> core::Option<(Text, T)> {
+        let at = self.index(key);
+        match self.pairs.swap_remove(at) { Ok(pair) => Some(pair), _ => None }
+    }
+    pub fn shift_remove_entry(&mut self, key: &Text) -> core::Option<(Text, T)> {
+        let at = self.index(key);
+        match self.pairs.remove(at) { Ok(pair) => Some(pair), _ => None }
+    }
+    pub fn remove_entry(&mut self, key: &Text) -> core::Option<(Text, T)> {
+        self.swap_remove_entry(key)
+    }
+    pub fn swap_remove(&mut self, key: &Text) -> core::Option<T> {
+        match self.swap_remove_entry(key) { Some(pair) => Some(pair.1), None => None }
+    }
+    pub fn shift_remove(&mut self, key: &Text) -> core::Option<T> {
+        match self.shift_remove_entry(key) { Some(pair) => Some(pair.1), None => None }
+    }
+    pub fn remove(&mut self, key: &Text) -> core::Option<T> { self.swap_remove(key) }
+
+    pub fn iter(&self) -> Iter<'_, T, N> {
+        Iter { map: self, front: 0, back: self.len() }
+    }
+
+    /// Commit only after checking the union fits in this map.
+    pub fn append(&mut self, other: &mut Self) -> Result<(), Error> {
+        let mut merged = *self;
+        let mut i = 0usize;
+        while i < other.len() {
+            let pair = match other.pairs.get(i) { Ok(v) => v, Err(e) => return Err(e) };
+            if let Err(e) = merged.insert(pair.0, pair.1) { return Err(e); }
+            i += 1;
+        }
+        *self = merged;
+        other.clear();
+        Ok(())
+    }
+}
+
+#[derive(Drop)]
+pub struct Iter<'a, T, const N: usize> {
+    map: &'a Map<T, N>,
+    front: usize,
+    back: usize,
+}
+
+impl<'a, T: core::Copy, const N: usize> Iter<'a, T, N> {
+    pub fn len(&self) -> usize { self.back - self.front }
+    pub fn next(&mut self) -> core::Option<&'a (Text, T)> {
+        if self.front == self.back { return None; }
+        self.front += 1;
+        match self.map.pairs.get(self.front - 1) { Ok(pair) => Some(pair), _ => None }
+    }
+    pub fn next_back(&mut self) -> core::Option<&'a (Text, T)> {
+        if self.front == self.back { return None; }
+        self.back -= 1;
+        match self.map.pairs.get(self.back) { Ok(pair) => Some(pair), _ => None }
+    }
+}
+
+impl<T: Serialize + core::Copy, const N: usize> Serialize for Map<T, N> {
+    fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
+        if let Err(e) = out.serialize_map() { return Err(e); }
+        let mut it = self.iter();
+        while let Some(pair) = it.next() {
+            if let Err(e) = out.serialize_entry(&pair.0, &pair.1) { return Err(e); }
+        }
+        out.end()
+    }
+}
+
+impl<T: Deserialize + core::Copy, const N: usize> Deserialize for Map<T, N> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
+        let mut map = Map::<T, N>::new();
+        let mut i = 0usize;
+        while i < input.len() {
+            let pair = match input.get_entry(i) { Ok(v) => v, Err(e) => return Err(e) };
+            let key = match Text::deserialize(&pair.0) { Ok(v) => v, Err(e) => return Err(e) };
+            let value = match T::deserialize(&pair.1) { Ok(v) => v, Err(e) => return Err(e) };
+            if let Err(e) = map.insert(key, value) { return Err(e); }
+            i += 1;
+        }
+        Ok(map)
+    }
+}
+
+fn before(left: &Text, right: &Text) -> bool {
+    let mut i = 0usize;
+    while i < left.len() && i < right.len() {
+        let a = left.bytes()[i];
+        let b = right.bytes()[i];
+        if a != b { return a < b; }
+        i += 1;
+    }
+    left.len() < right.len()
+}
+
+impl<T: core::Copy, const N: usize> Map<T, N> {
+    pub fn shift_insert(&mut self, index: usize, key: Text, value: T) -> Result<core::Option<T>, Error> {
+        let old = self.index(&key);
+        if index > self.len() || (old < self.len() && index == self.len()) {
+            return Err(Error::Index);
+        }
+        let previous = if old < self.len() {
+            match self.pairs.remove(old) { Ok(pair) => Some(pair.1), Err(e) => return Err(e) }
+        } else { None };
+        match self.pairs.insert(index, (key, value)) { Ok(()) => Ok(previous), Err(e) => Err(e) }
+    }
+
+    pub fn sort_keys(&mut self) {
+        let mut i = 1usize;
+        while i < self.len() {
+            let item = match self.pairs.get(i) { Ok(p) => *p, _ => return };
+            let mut at = i;
+            while at > 0 {
+                let prev = match self.pairs.get(at - 1) { Ok(p) => p, _ => return };
+                if !before(&item.0, &prev.0) { break; }
+                at -= 1;
+            }
+            if at < i {
+                self.pairs.remove(i);
+                self.pairs.insert(at, item);
+            }
+            i += 1;
+        }
+    }
+
+    pub fn retain(&mut self, keep: fn(&Text, &mut T) -> bool) {
+        let mut write = 0usize;
+        let mut read = 0usize;
+        while read < self.len() {
+            let mut pair = match self.pairs.get(read) { Ok(p) => *p, _ => return };
+            if keep(&pair.0, &mut pair.1) {
+                if let Ok(slot) = self.pairs.get_mut(write) { *slot = pair; }
+                write += 1;
+            }
+            read += 1;
+        }
+        self.pairs.truncate(write);
+    }
+
+    pub fn entry(&mut self, key: Text) -> Entry<'_, T, N> {
+        let at = self.index(&key);
+        Entry { map: self, key, at }
+    }
+}
+
+#[derive(Drop)]
+pub struct Entry<'a, T, const N: usize> { map: &'a mut Map<T, N>, key: Text, at: usize }
+
+impl<'a, T: core::Copy, const N: usize> Entry<'a, T, N> {
+    pub fn key(&self) -> &Text { &self.key }
+
+    pub fn and_modify(mut self, update: fn(&mut T)) -> Self {
+        if let Ok(pair) = self.map.pairs.get_mut(self.at) { update(&mut pair.1); }
+        self
+    }
+
+    pub fn or_insert(self, default: T) -> Result<&'a mut T, Error> {
+        if self.at == self.map.len() {
+            if let Err(e) = self.map.pairs.push((self.key, default)) { return Err(e); }
+        }
+        let map = self.map;
+        match map.pairs.get_mut(self.at) { Ok(pair) => Ok(&mut pair.1), Err(e) => Err(e) }
+    }
+
+    pub fn or_insert_with(self, make: fn() -> T) -> Result<&'a mut T, Error> {
+        if self.at == self.map.len() {
+            if self.at == N { return Err(Error::Capacity); }
+            return self.or_insert(make());
+        }
+        let map = self.map;
+        match map.pairs.get_mut(self.at) { Ok(pair) => Ok(&mut pair.1), Err(e) => Err(e) }
+    }
+}
+
+impl<'a, const E: usize, const B: usize, const N: usize> Map<crate::Value<'a, E, B>, N> {
+    /// Borrow heterogeneous values from a document. Keys are copied so
+    /// order and membership can change independently of the source.
+    pub fn from_object(value: &crate::Value<'a, E, B>) -> Result<Self, Error> {
+        let mut entries = match value.as_object() { Ok(it) => it, Err(e) => return Err(e) };
+        let mut out = Map::<crate::Value<'a, E, B>, N>::new();
+        while entries.has_next() {
+            let pair = match entries.next() { Ok(v) => v, Err(e) => return Err(e) };
+            let name = match pair.0.as_str() { Ok(t) => t, Err(e) => return Err(e) };
+            if let Err(e) = out.insert(name, pair.1) { return Err(e); }
+        }
+        Ok(out)
+    }
+}
+
+macro_rules! projection {
+    ($name:ident, $method:ident, $item:ty, $index:tt) => {
+        #[derive(Drop)]
+        pub struct $name<'a, T, const N: usize> { inner: Iter<'a, T, N> }
+
+        impl<T: core::Copy, const N: usize> Map<T, N> {
+            pub fn $method(&self) -> $name<'_, T, N> { $name { inner: self.iter() } }
+        }
+
+        impl<'a, T: core::Copy, const N: usize> $name<'a, T, N> {
+            pub fn len(&self) -> usize { self.inner.len() }
+            pub fn next(&mut self) -> core::Option<&'a $item> {
+                match self.inner.next() { Some(pair) => Some(&pair.$index), None => None }
+            }
+            pub fn next_back(&mut self) -> core::Option<&'a $item> {
+                match self.inner.next_back() { Some(pair) => Some(&pair.$index), None => None }
+            }
+        }
+    };
+}
+
+projection!(Keys, keys, Text, 0);
+projection!(Values, values, T, 1);
