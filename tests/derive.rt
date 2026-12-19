@@ -21,6 +21,8 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    let tagged = tags();
+    if tagged != 0 { return tagged; }
     let code = untagged();
     if code != 0 { return code; }
     if !directional(b"{\"input\":42,\"out\":\"ignored\",\"count\":3}", b"{\"out\":5,\"n\":3}", 42) { return 171; }
@@ -230,4 +232,66 @@ fn untagged() -> u8 {
     if !bare(b"true", b"", 0) { return 208; }
     if !bare(b"-1", b"", 0) { return 209; }
     0
+}
+
+ravel::record! {
+    #[ravel(tag = "type", content = "data")]
+    enum Tagged { End, Id(u8), Maybe(core::Option<u8>), Pair(u8, bool), Open { id: u8 } }
+}
+
+fn encoded<T: Serialize + Deserialize + Drop, const N: usize, const M: usize>(
+    bytes: &[u8; N], expected: &[u8; M]
+) -> bool {
+    let mut doc = Document::<32, 128>::new();
+    let item: T = match from_slice(bytes, N, &mut doc) {
+        Err(e) => return M == 0 && e.is_data(), Ok(v) => v,
+    };
+    if M == 0 { return false; }
+    let mut out = [0u8; M];
+    match to_writer(&item, &mut out) { Ok(n) => if n != M { return false; }, _ => return false }
+    let mut i = 0usize;
+    while i < M { if out[i] != expected[i] { return false; } i += 1; }
+    true
+}
+
+fn adjacent<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M]) -> bool {
+    encoded::<Tagged, N, M>(bytes, expected)
+}
+
+fn tags() -> u8 {
+    if !internal(b"{\"id\":1,\"type\":\"Open\"}", b"{\"type\":\"Open\",\"id\":1}") { return 127; }
+    if !internal(b"{\"type\":\"End\",\"ignored\":true}", b"{\"type\":\"End\"}") { return 128; }
+    if !internal(b"[\"Open\",3]", b"{\"type\":\"Open\",\"id\":3}") { return 129; }
+    if !internal(b"[\"End\"]", b"{\"type\":\"End\"}") { return 130; }
+    if !internal(b"[\"End\",1]", b"") { return 131; }
+    if !internal(b"{\"type\":\"Open\",\"id\":2,\"type\":\"Open\"}", b"") { return 132; }
+    if !internal(b"{\"type\":\"Open\"}", b"") { return 133; }
+    if !internal(b"{\"id\":1}", b"") { return 134; }
+    if !adjacent(b"{\"type\":\"End\"}", b"{\"type\":\"End\"}") { return 111; }
+    if !adjacent(b"{\"type\":\"End\",\"data\":null}", b"{\"type\":\"End\"}") { return 112; }
+    if !adjacent(b"{\"type\":\"End\",\"data\":1}", b"") { return 113; }
+    if !adjacent(b"{\"data\":[7,true],\"type\":\"Pair\",\"ignore\":false}",
+        b"{\"type\":\"Pair\",\"data\":[7,true]}") { return 114; }
+    if !adjacent(b"{\"type\":\"Id\",\"data\":4}", b"{\"type\":\"Id\",\"data\":4}") { return 115; }
+    if !adjacent(b"{\"type\":\"Maybe\"}", b"{\"type\":\"Maybe\",\"data\":null}") { return 116; }
+    if !adjacent(b"{\"type\":\"Open\",\"data\":[7]}", b"") { return 117; }
+    if !adjacent(b"{\"type\":\"Open\",\"data\":{\"id\":9}}", b"{\"type\":\"Open\",\"data\":{\"id\":9}}") { return 118; }
+    if !adjacent(b"[\"Id\",3]", b"{\"type\":\"Id\",\"data\":3}") { return 119; }
+    if !adjacent(b"[\"End\"]", b"") { return 120; }
+    if !adjacent(b"[\"End\",null,1]", b"") { return 121; }
+    if !adjacent(b"{\"type\":\"Id\"}", b"") { return 122; }
+    if !adjacent(b"{\"type\":\"Id\",\"data\":7,\"data\":9}", b"") { return 123; }
+    if !adjacent(b"{\"type\":\"End\",\"type\":\"Id\"}", b"") { return 124; }
+    if !adjacent(b"{\"type\":\"Pair\",\"data\":[7]}", b"") { return 125; }
+    if !adjacent(b"{\"type\":\"None\"}", b"") { return 126; }
+    0
+}
+
+ravel::record! {
+    #[ravel(tag = "type")]
+    enum Action { End, Open { id: u8 }, Move { x: i32, y: i32 } }
+}
+
+fn internal<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M]) -> bool {
+    encoded::<Action, N, M>(bytes, expected)
 }

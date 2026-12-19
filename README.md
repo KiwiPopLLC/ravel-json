@@ -288,3 +288,13 @@ retains prefetched input and flushes a response on the same stream.
 The [derive tests](tests/derive.rt) exercise Ravel's
 `#[ravel(untagged)]` enums, including overlapping integer variants,
 object and tuple payloads, null, and unmatched values.
+
+### JSON enum representations
+
+The [derive tests](tests/derive.rt) also exercise Ravel's tagged enums.
+With `#[ravel(tag = "type", content = "data")]`, an Open variant can
+serialize as `{"type":"Open","data":{"id":9}}`. With just
+`#[ravel(tag = "type")]` it becomes `{"type":"Open","id":9}`.
+Both forms accept a tag after the payload and reject duplicate tags.
+Only unit and named variants support internal tagging. Adjacent tagging
+also accepts newtypes and tuples.
