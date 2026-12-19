@@ -30,6 +30,13 @@ Compared 1,320 nested record and sequence cases against serde_json
 with serde_path_to_error. Field paths and line and column matched for
 the tested successes, wrong types, missing fields and integer overflows.
 
+The [catch-all tests](tests/derive.rt) exercise
+[Serde's unit fallback](https://github.com/serde-rs/serde/blob/0233d417233589e5429d6235cacdb93d738d543a/test_suite/tests/test_de.rs#L1731).
+Across three tag representations, 1,269 JSON inputs matched Serde on
+rejection or reserialized output. The macro rejects non-unit, non-final
+and fully untagged uses of `other`. Combining it with a skip policy on
+the same variant is unsupported.
+
 ## Remaining differences
 
 * `Value` borrows a Ravel document. Mutable cursors operate on that

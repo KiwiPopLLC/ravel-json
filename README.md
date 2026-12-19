@@ -373,6 +373,13 @@ The [derive tests](tests/derive.rt) exercise Ravel's
 `#[ravel(untagged)]` enums, including overlapping integer variants,
 object and tuple payloads, null, and unmatched values.
 
+Use `#[ravel(other)]` on the final unit variant of an externally,
+internally or adjacently tagged enum to accept unknown tag names.
+Known variants and their aliases still validate their payloads. The
+catch-all consumes a unit payload under the usual rules for that
+representation. It serializes with its own name or rename and loses
+the original tag.
+
 A tagged enum may also end with individual `#[ravel(untagged)]` variants.
 The decoder retries the entire JSON value when the tagged form fails,
 including when a known tag has an incompatible payload. The first matching

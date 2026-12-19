@@ -21,6 +21,7 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    let other = catch_all(); if other != 0 { return other; }
     let mixed = partial(); if mixed != 0 { return mixed; }
     let rc = tuple_fields(); if rc != 0 { return rc; }
     let rc = wire_modes(); if rc != 0 { return rc; }
@@ -1045,5 +1046,50 @@ fn partial() -> u8 {
     if !encoded::<MixedAdjacent, _, _>(b"{\"t\":\"Known\",\"c\":true}", b"{\"c\":true}") { return 210; }
     if !encoded::<MixedAdjacent, _, _>(b"42", b"42") { return 211; }
     if !encoded::<MixedAdjacent, _, _>(b"false", b"") { return 212; }
+    0
+}
+
+ravel::record! {
+    enum ExternalOther {
+        Unit,
+        Known(u8),
+        #[ravel(other)]
+        Other,
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "t", rename_all = "lowercase")]
+    enum InternalOther {
+        #[ravel(alias = "old")]
+        Known { n: u8 },
+        #[ravel(other)]
+        Other,
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "t", content = "c")]
+    enum AdjacentOther {
+        Known(u8),
+        #[ravel(rename = "unknown")]
+        #[ravel(other)]
+        Other,
+    }
+}
+
+fn catch_all() -> u8 {
+    if !encoded::<ExternalOther, _, _>(b"\"Unit\"", b"\"Unit\"") { return 213; }
+    if !encoded::<ExternalOther, _, _>(b"\"New\"", b"\"Other\"") { return 214; }
+    if !encoded::<ExternalOther, _, _>(b"{\"New\":null}", b"\"Other\"") { return 215; }
+    if !encoded::<ExternalOther, _, _>(b"{\"New\":1}", b"") { return 216; }
+    if !encoded::<InternalOther, _, _>(b"{\"t\":\"old\",\"n\":7}", b"{\"t\":\"known\",\"n\":7}") { return 217; }
+    if !encoded::<InternalOther, _, _>(b"{\"t\":\"future\",\"n\":7}", b"{\"t\":\"other\"}") { return 218; }
+    if !encoded::<InternalOther, _, _>(b"{\"t\":\"known\"}", b"") { return 219; }
+    if !encoded::<InternalOther, _, _>(b"{\"n\":7}", b"") { return 220; }
+    if !encoded::<AdjacentOther, _, _>(b"{\"t\":\"new\"}", b"{\"t\":\"unknown\"}") { return 221; }
+    if !encoded::<AdjacentOther, _, _>(b"[\"new\",null]", b"{\"t\":\"unknown\"}") { return 222; }
+    if !encoded::<AdjacentOther, _, _>(b"{\"c\":7,\"t\":\"new\"}", b"") { return 223; }
+    if !encoded::<AdjacentOther, _, _>(b"{\"t\":\"Known\",\"c\":null}", b"") { return 224; }
     0
 }
