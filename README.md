@@ -44,7 +44,7 @@ fn example() -> bool {
     let id = 15u32;
     let root = match json!(&mut doc, {
         "name": "Kiwi",
-        "items": [true, null, 42, 3.125, id, (id + 2)],
+        "items": [true, null, 42, 3.125, id, id + 2],
     }) { Ok(v) => v, Err(_) => return false };
     match replace(&root, b"/items/1", 8, &(-8i32), &mut edited) {
         Ok(()) => true,
@@ -53,7 +53,17 @@ fn example() -> bool {
 }
 ```
 
-`json!` accepts nested arrays and objects, string keys, JSON literal tokens, identifiers and parenthesized serializable expressions. Use parentheses for signed or typed expressions. Each literal token has 256 bytes of scratch space. The result borrows the supplied document.
+`json!` accepts nested arrays and objects, typed literals and serializable
+expressions. For example, `json!(&mut doc, {names[0]: names[1], "ok": code == 200})`
+can use an array of native strings. Parenthesize complex key expressions.
+Keys have 256 bytes of scratch space. Native string values use the document's
+byte capacity. Expressions run once in order and stop on a builder error.
+A repeated key keeps its first position and last value. Size the document
+for all entries before duplicate removal. The result borrows the document.
+
+Parsing with `parse_value` retains duplicates for schema and ambiguity
+checks. Call `doc.deduplicate_keys()` explicitly to apply the literal policy
+to parsed input.
 
 Use `pointer_mut(&mut doc, b"/items/1", 8)` to borrow an existing slot
 exclusively. The path is resolved once. An empty pointer selects the root.

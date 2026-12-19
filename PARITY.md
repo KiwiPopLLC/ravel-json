@@ -49,7 +49,23 @@ and a field decoded through an alias.
 Borrowing starts after parsing into the document. Direct string slices
 of the original encoded JSON are outside this API.
 
+## Literal expressions
+
+The [json! examples](https://github.com/serde-rs/json/blob/fb0e0849a5f39efdf2847519d762fd130ec9f290/src/macros.rs)
+use indexed keys, comparisons and nested interpolation. With preserve_order,
+2,048 cases matched byte for byte including duplicate keys, escaping,
+non-ASCII text and evaluation order. Another 32 nested objects with
+collisions, a 90-element array and a 310-byte string matched. The
+[literal tests](tests/edit.rt) also cover capacity failures and nonfinite
+floats. Use the matching Ravel revision with native string serialization
+and `Document::deduplicate_keys()`.
+
 ## Remaining differences
+
+* `json!` takes caller storage and returns a result. Keys fit 256 bytes.
+  Complex key expressions require parentheses. Mixed expressions can
+  reach the compiler's macro depth limit. Numeric literals use Rattle's
+  type inference and formatting. Use the parser to preserve token spelling.
 
 * `Value` borrows a Ravel document. Mutable cursors operate on that
   storage. Keep the document alive and choose capacity for intermediate

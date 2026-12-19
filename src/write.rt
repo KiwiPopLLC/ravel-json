@@ -273,6 +273,18 @@ impl<'a, const M: usize> ravel::Serializer for Serializer<'a, M> {
         if value { self.raw(b"true", 4) } else { self.raw(b"false", 5) }
     }
 
+    fn serialize_text(&mut self, text: &str) -> Result<(), ravel::Error> {
+        if let Err(e) = self.prefix(true) { return Err(e); }
+        self.out.byte(b'"');
+        let mut i = 0usize;
+        while i < text.len() {
+            self.out.escaped(text.as_bytes()[i]);
+            i += 1;
+        }
+        self.out.byte(b'"');
+        self.check()
+    }
+
     fn serialize_str<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), ravel::Error> {
         if len > N { return Err(ravel::Error::Capacity); }
         let at = ravel::utf8_error(bytes, len);

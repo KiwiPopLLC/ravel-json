@@ -45,7 +45,7 @@ impl<'a, const E: usize, const B: usize> Builder<'a, E, B> {
 
     pub fn value<T: Serialize>(&mut self, item: &T) {
         if self.ready() {
-            let r = item.serialize(self.output);
+            let r = crate::value::append_value(item, self.output);
             self.step(r);
         }
     }
@@ -81,9 +81,9 @@ impl<'a, const E: usize, const B: usize> Builder<'a, E, B> {
             self.output.clear();
             return Err(e);
         }
-        if !self.output.complete() {
+        if let Err(e) = self.output.deduplicate_keys() {
             self.output.clear();
-            return Err(Error::new(0, Kind::Schema(ravel::Error::Unbalanced)));
+            return Err(Error::new(0, Kind::Schema(e)));
         }
         match self.output.root() {
             Ok(v) => Ok(v),
@@ -104,7 +104,14 @@ macro_rules! json {
         $crate::json!(@value builder, $root);
         builder.finish()
     }};
-    (@value $b:ident, { $($key:literal : $item:tt),* $(,)? }) => {{
+    ($doc:expr, $root:expr $(,)?) => {{
+        let mut builder = $crate::Builder::new($doc);
+        builder.value(&($root));
+        builder.finish()
+    }};
+    // Expand simple lists in one pass so their width does not consume
+    // macro recursion depth. Mixed expressions use the scanner below.
+    (@value $b:ident, { $($key:tt : $item:tt),* $(,)? }) => {{
         $b.open(true);
         $(
             $crate::json!(@copy $b, $key);
@@ -118,21 +125,49 @@ macro_rules! json {
         $($crate::json!(@value $b, $item);)*
         $b.close();
     }};
+    (@value $b:ident, { $($items:tt)* }) => {{
+        $b.open(true);
+        $crate::json!(@next $b object, $($items)* ,);
+        $b.close();
+    }};
+    (@value $b:ident, [ $($items:tt)* ]) => {{
+        $b.open(false);
+        $crate::json!(@next $b array, $($items)* ,);
+        $b.close();
+    }};
+    // A sentinel comma lets the last item follow the same rules as the rest.
+    (@next $b:ident $mode:ident, ) => {{}};
+    (@next $b:ident $mode:ident, ,) => {{}};
+    (@next $b:ident object, $key:ident [$index:expr] : $($rest:tt)+) => {{
+        $crate::json!(@next $b object, ($key[$index]) : $($rest)+);
+    }};
+    (@next $b:ident object, $key:tt : $($rest:tt)+) => {{
+        $crate::json!(@copy $b, $key);
+        $b.key();
+        $crate::json!(@item $b object, $($rest)+);
+    }};
+    (@next $b:ident array, $($rest:tt)+) => {{
+        $crate::json!(@item $b array, $($rest)+);
+    }};
+    (@item $b:ident $mode:ident, $item:tt , $($rest:tt)*) => {{
+        $crate::json!(@value $b, $item);
+        $crate::json!(@next $b $mode, $($rest)*);
+    }};
+    (@item $b:ident $mode:ident, $item:expr , $($rest:tt)*) => {{
+        if $b.ready() { $b.value(&($item)); }
+        $crate::json!(@next $b $mode, $($rest)*);
+    }};
     (@value $b:ident, ($item:expr)) => {{
         if $b.ready() { $b.value(&($item)); }
     }};
     (@value $b:ident, null) => { $b.value(&()) };
     (@value $b:ident, true) => { $b.value(&true) };
     (@value $b:ident, false) => { $b.value(&false) };
-    (@value $b:ident, $item:literal) => { $crate::json!(@literal $b, $item) };
+    (@value $b:ident, $item:literal) => { $b.value(&$item) };
     (@value $b:ident, $item:ident) => { $b.value(&$item) };
-    (@literal $b:ident, $token:tt) => {{
-        $crate::json!(@copy $b, $crate::literal_token!($token));
-        $b.commit();
-    }};
     (@copy $b:ident, $key:expr) => {{
         if $b.ready() {
-            let text = $key;
+            let text = &($key);
             let mut i = 0usize;
             while i < text.len() && $b.ready() {
                 $b.byte(text.as_bytes()[i]);

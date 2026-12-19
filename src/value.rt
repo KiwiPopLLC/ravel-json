@@ -30,6 +30,9 @@ impl<'a, const E: usize, const B: usize> Serializer for Tree<'a, E, B> {
     }
     fn serialize_unit(&mut self) -> Result<(), Error> { self.doc.serialize_unit() }
     fn serialize_bool(&mut self, v: bool) -> Result<(), Error> { self.doc.serialize_bool(v) }
+    fn serialize_text(&mut self, text: &str) -> Result<(), Error> {
+        self.doc.serialize_text(text)
+    }
     fn serialize_str<const N: usize>(&mut self, bytes: &[u8; N], n: usize) -> Result<(), Error> {
         self.doc.serialize_str(bytes, n)
     }
@@ -41,11 +44,17 @@ impl<'a, const E: usize, const B: usize> Serializer for Tree<'a, E, B> {
     fn end(&mut self) -> Result<(), Error> { self.doc.end() }
 }
 
+pub(crate) fn append_value<T: Serialize, const E: usize, const B: usize>(
+    item: &T, doc: &mut Document<E, B>,
+) -> Result<(), Error> {
+    item.serialize(&mut Tree { doc })
+}
+
 pub fn to_value<T: Serialize, const E: usize, const B: usize>(
     value: &T, output: &mut Document<E, B>,
 ) -> Result<(), Error> {
     output.clear();
-    if let Err(e) = value.serialize(&mut Tree { doc: output }) {
+    if let Err(e) = append_value(value, output) {
         output.clear();
         return Err(e);
     }
@@ -64,6 +73,9 @@ impl<'a, S: Serializer> Serializer for Key<'a, S> {
     fn end(&mut self) -> Result<(), Error> { Err(Error::Unbalanced) }
     fn serialize_bool(&mut self, v: bool) -> Result<(), Error> {
         if v { self.out.serialize_str(b"true", 4) } else { self.out.serialize_str(b"false", 5) }
+    }
+    fn serialize_text(&mut self, text: &str) -> Result<(), Error> {
+        self.out.serialize_text(text)
     }
     fn serialize_str<const N: usize>(&mut self, bytes: &[u8; N], n: usize) -> Result<(), Error> {
         self.out.serialize_str(bytes, n)

@@ -42,7 +42,34 @@ fn mutation() -> u8 {
     0
 }
 
+fn tick(n: &mut u32) -> u32 { *n += 1; *n }
+
 pub fn test() -> u8 {
+    let mut count = 0u32;
+    let mut small = Document::<2, 8>::new();
+    if let Ok(_) = json!(&mut small, [tick(&mut count), tick(&mut count), tick(&mut count)]) { return 217; }
+    if count != 2 || small.complete() { return 218; }
+    let text = "a\n\"";
+    let mut bytes = [0u8; 7];
+    match to_writer(&text, &mut bytes) { Ok(7) => {}, _ => return 219 }
+    if bytes[0] != 34 || bytes[2] != 92 || bytes[3] != 110 || bytes[4] != 92 || bytes[6] != 34 { return 220; }
+    let mut short = [0u8; 6];
+    if let Ok(_) = to_writer(&text, &mut short) { return 221; }
+    let mut literal = Document::<48, 128>::new();
+    let f = f64::from_bits(9218868437227405312);
+    if let Err(_) = json!(&mut literal, [1u32, -2i32, 3.5f64, f, 4u32 + 2,]) { return 213; }
+    if !same(&literal, b"[1,-2,3.5,null,6]") { return 214; }
+    if let Err(_) = json!(&mut literal, -42) { return 215; }
+    if !same(&literal, b"-42") { return 216; }
+    let code = 200i32;
+    let features = ["serde", "json"];
+    if let Err(_) = json!(&mut literal, {
+        "code": code, "success": code == 200,
+        "payload": {features[0]: features[1], (features[1]): [code + 2, -42, {}, [],],},
+    }) { return 211; }
+    if !same(&literal, b"{\"code\":200,\"success\":true,\"payload\":{\"serde\":\"json\",\"json\":[202,-42,{},[]]}}") {
+        return 212;
+    }
     let bad = rejected(); if bad != 0 { return bad; }
     let c = containers(); if c != 0 { return c; }
     let code = mutation();
@@ -168,7 +195,11 @@ fn containers() -> u8 {
 
 fn rejected() -> u8 {
     let mut d = Document::<48, 128>::new();
-    if let Err(_) = json!(&mut d, {"x":1,"x":2,"a":[],"z":3}) { return 52; }
+    if let Err(_) = json!(&mut d, {"x":1,"a":[],"x":2,"z":3,"x":{"n":1,"n":[2,3]}}) { return 65; }
+    if !same(&d, b"{\"x\":{\"n\":[2,3]},\"a\":[],\"z\":3}") { return 66; }
+    // Parsed input retains duplicates for ambiguity and schema checks.
+    let input = b"{\"x\":1,\"x\":2,\"a\":[],\"z\":3}";
+    if let Err(_) = ravel_json::parse_value(input, 26, &mut d) { return 52; }
     {
         let mut root = match ravel_json::pointer_mut(&mut d, b"", 0) { Ok(v) => v, _ => return 53 };
         match root.get_mut(b"x", 1) {
