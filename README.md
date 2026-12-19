@@ -271,3 +271,20 @@ The [record tests](tests/derive.rt) exercise Ravel's `skip_serializing`,
 `skip_deserializing` and `skip_serializing_if` with renamed fields, aliases,
 default values and positional arrays. Skipping an entry during output
 omits its key entirely.
+
+### Deferred and framed values
+
+`RawValue::get()` returns the backing array, start offset and byte length.
+Use only that range. `raw.into_deserializer()` decodes exactly that fragment
+without copying it, even after the parent stream has advanced. Errors use
+offsets in the original input. See [the stream tests](tests/streams.rt).
+
+For a length-framed socket, use Rokio's `BufStream` with `take(length)`
+before calling the async `from_reader`. The limit supplies EOF without
+closing the socket. Reset it only after consuming the frame. The
+[duplex test](tests/rokio.rt) recovers from a malformed middle frame,
+retains prefetched input and flushes a response on the same stream.
+
+The [derive tests](tests/derive.rt) exercise Ravel's
+`#[ravel(untagged)]` enums, including overlapping integer variants,
+object and tuple payloads, null, and unmatched values.

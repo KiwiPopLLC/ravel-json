@@ -507,6 +507,12 @@ impl<'a, const N: usize> StreamDeserializer<'a, N> {
 pub struct Deserializer<'a, const N: usize> { stream: StreamDeserializer<'a, N> }
 
 impl<'a, const N: usize> Deserializer<'a, N> {
+    pub(crate) fn from_fragment(raw: crate::RawValue<'a, N>) -> Self {
+        // Only RawValue constructors can supply an already validated range.
+        let reader = Reader { input: raw.input, pos: raw.start, len: raw.end };
+        Deserializer { stream: StreamDeserializer { reader, offset: raw.start, failed: false } }
+    }
+
     pub fn from_slice(input: &'a [u8; N], len: usize) -> Result<Self, Error> {
         match StreamDeserializer::new(input, len) {
             Ok(stream) => Ok(Deserializer { stream }),

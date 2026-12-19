@@ -119,6 +119,8 @@ async fn respond<S: AsyncRead + AsyncWrite + Drop>(mut stream: S) -> u8 {
 }
 
 async fn transports() -> u8 {
+    let result = framed().await;
+    if result != 0 { return result; }
     let code = json_lines().await;
     if code != 0 { return code; }
     let (client, server) = match rokio::net::UnixStream::pair() { Ok(v) => v, _ => return 40 };
@@ -160,4 +162,27 @@ async fn json_lines() -> u8 {
         i += 1;
     }
     match lines.next_line().await { Ok(core::Option::None) => 0, _ => 49 }
+}
+
+// A frame boundary acts as EOF without shutting down the socket. Prefetched
+// bytes after a malformed frame must still belong to the next message.
+async fn framed() -> u8 {
+    use rokio::io::{AsyncReadExt, AsyncWriteExt, BufStream, duplex};
+    let (a, mut b) = match duplex(8) { Ok(pair) => pair, _ => return 50 };
+    if let Err(_) = b.write_all(b"123x42", 6).await { return 51; }
+    let mut input = BufStream::<_, 8, 8>::new(a).take(3);
+    let mut doc = Document::<8, 16>::new();
+    let mut bytes = [0u8; 3];
+    let first: Result<u32, Error> = from_reader(&mut input, &mut bytes, &mut doc).await;
+    match first { Ok(123) => {}, _ => return 52 }
+    input.set_limit(1);
+    let bad: Result<u32, Error> = from_reader(&mut input, &mut bytes, &mut doc).await;
+    match bad { Err(e) => if !e.is_syntax() { return 53; }, _ => return 54 }
+    input.set_limit(2);
+    let last: Result<u32, Error> = from_reader(&mut input, &mut bytes, &mut doc).await;
+    match last { Ok(42) => {}, _ => return 55 }
+    let mut stream = input.into_inner();
+    if let Err(_) = to_writer(&mut stream, &43u32, &mut bytes).await { return 56; }
+    if let Err(_) = stream.flush().await { return 57; }
+    match b.read_u16().await { Ok(13363) => 0, _ => 58 }
 }

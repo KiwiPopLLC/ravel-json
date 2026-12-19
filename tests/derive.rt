@@ -21,6 +21,8 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    let code = untagged();
+    if code != 0 { return code; }
     if !directional(b"{\"input\":42,\"out\":\"ignored\",\"count\":3}", b"{\"out\":5,\"n\":3}", 42) { return 171; }
     if !directional(b"{\"input\":42}", b"{\"out\":5}", 42) { return 172; }
     if !directional(b"[1,2]", b"{\"out\":5,\"n\":2}", 1) { return 173; }
@@ -190,4 +192,42 @@ fn directional<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; 
     let mut i = 0usize;
     while i < M { if out[i] != expected[i] { return false; } i += 1; }
     true
+}
+
+ravel::record! {
+    #[ravel(untagged)]
+    enum Input { Small(u8), Large(u32), Entry { id: u32 }, Pair(u32, bool), Empty }
+}
+
+fn bare<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M], variant: u8) -> bool {
+    let mut doc = Document::<16, 64>::new();
+    let decoded: Result<Input, Error> = from_slice(bytes, N, &mut doc);
+    let item = match decoded {
+        Err(Error { kind: Kind::Schema(ravel::Error::UnknownVariant), .. }) => return variant == 0,
+        Err(_) => return false,
+        Ok(v) => v,
+    };
+    let tag = match &item {
+        Input::Small(_) => 1u8, Input::Large(_) => 2, Input::Entry { .. } => 3,
+        Input::Pair(_, _) => 4, Input::Empty => 5,
+    };
+    if tag != variant { return false; }
+    let mut buf = [0u8; M];
+    match to_writer(&item, &mut buf) { Ok(n) => if n != M { return false; }, _ => return false }
+    let mut i = 0usize;
+    while i < M { if buf[i] != expected[i] { return false; } i += 1; }
+    true
+}
+
+fn untagged() -> u8 {
+    if !bare(b"4", b"4", 1) { return 201; }
+    if !bare(b"300", b"300", 2) { return 202; }
+    if !bare(b"{\"id\":9,\"ignored\":true}", b"{\"id\":9}", 3) { return 203; }
+    if !bare(b"[7,false]", b"[7,false]", 4) { return 204; }
+    if !bare(b"null", b"null", 5) { return 205; }
+    if !bare(b"[8]", b"", 0) { return 206; }
+    if !bare(b"[7,false,1]", b"", 0) { return 207; }
+    if !bare(b"true", b"", 0) { return 208; }
+    if !bare(b"-1", b"", 0) { return 209; }
+    0
 }
