@@ -13,7 +13,38 @@ fn same<const N: usize>(doc: &Document<48, 128>, expected: &[u8; N]) -> bool {
     true
 }
 
+fn mutation() -> u8 {
+    let mut doc = Document::<48, 128>::new();
+    if let Err(_) = json!(&mut doc, {"a/b": [true, {"k": [1, 2]}], "z": 7}) { return 191; }
+    if let Ok(_) = ravel_json::pointer_mut(&mut doc, b"/missing", 8) { return 192; }
+    if let Ok(_) = ravel_json::pointer_mut(&mut doc, b"/a~1b/01", 8) { return 193; }
+    if let Ok(_) = ravel_json::pointer_mut(&mut doc, b"/a~1b/2", 7) { return 194; }
+    if let Ok(_) = ravel_json::pointer_mut(&mut doc, b"/z", 3) { return 195; }
+    {
+        let mut slot = match ravel_json::pointer_mut(&mut doc, b"/a~1b/1", 7) {
+            Ok(v) => v, _ => return 196,
+        };
+        if let Ok(_) = slot.replace(&[true; 64]) { return 197; }
+        let removed = match slot.take() { Ok(v) => v, _ => return 198 };
+        if !same(&removed, b"{\"k\":[1,2]}") { return 199; }
+        match slot.get() { Ok(v) => if !v.is_null() { return 200; }, _ => return 201 }
+        if let Err(_) = slot.replace(&(-42i32)) { return 202; }
+    }
+    if !same(&doc, b"{\"a/b\":[true,-42],\"z\":7}") { return 203; }
+    {
+        let mut root = match ravel_json::pointer_mut(&mut doc, b"", 0) {
+            Ok(v) => v, _ => return 204,
+        };
+        let old = match root.take() { Ok(v) => v, _ => return 205 };
+        if !same(&old, b"{\"a/b\":[true,-42],\"z\":7}") { return 206; }
+    }
+    if !same(&doc, b"null") { return 207; }
+    0
+}
+
 pub fn test() -> u8 {
+    let code = mutation();
+    if code != 0 { return code; }
     let mut doc = Document::<48, 128>::new();
     let mut out = Document::<48, 128>::new();
     let id = 15u32;

@@ -143,3 +143,47 @@ pub fn remove<const E: usize, const B: usize, const N: usize, const O: usize, co
 ) -> Result<(), Error> {
     apply(root, path, len, Operation::Remove, &(), out)
 }
+
+/// An exclusive path into a document. The guard borrows both inputs and
+/// validates the full path before allowing a write.
+#[derive(Drop)]
+pub struct ValueMut<'a, const E: usize, const B: usize, const N: usize> {
+    doc: &'a mut Document<E, B>,
+    path: &'a [u8; N],
+    len: usize,
+}
+
+pub fn pointer_mut<'a, const E: usize, const B: usize, const N: usize>(
+    doc: &'a mut Document<E, B>, path: &'a [u8; N], len: usize,
+) -> Result<ValueMut<'a, E, B, N>, Error> {
+    let root = match doc.root() { Ok(v) => v, Err(e) => return Err(model(e, 0)) };
+    if let Err(e) = crate::pointer(&root, path, len) { return Err(e); }
+    Ok(ValueMut { doc, path, len })
+}
+
+impl<'a, const E: usize, const B: usize, const N: usize> ValueMut<'a, E, B, N> {
+    pub fn get(&self) -> Result<Value<'_, E, B>, Error> {
+        let root = match self.doc.root() { Ok(v) => v, Err(e) => return Err(model(e, 0)) };
+        crate::pointer(&root, self.path, self.len)
+    }
+
+    /// Build the replacement separately so every error preserves the input.
+    pub fn replace<T: Serialize>(&mut self, item: &T) -> Result<(), Error> {
+        let mut next = Document::<E, B>::new();
+        let root = match self.doc.root() { Ok(v) => v, Err(e) => return Err(model(e, 0)) };
+        if let Err(e) = replace(&root, self.path, self.len, item, &mut next) { return Err(e); }
+        *self.doc = next;
+        Ok(())
+    }
+
+    pub fn take(&mut self) -> Result<Document<E, B>, Error> {
+        if self.len == 0 {
+            return match self.doc.take() { Ok(v) => Ok(v), Err(e) => Err(model(e, 0)) };
+        }
+        let mut previous = Document::<E, B>::new();
+        let current = match self.get() { Ok(v) => v, Err(e) => return Err(e) };
+        if let Err(e) = crate::to_value(&current, &mut previous) { return Err(model(e, self.len)); }
+        if let Err(e) = self.replace(&()) { return Err(e); }
+        Ok(previous)
+    }
+}

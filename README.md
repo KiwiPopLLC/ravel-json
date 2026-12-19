@@ -46,6 +46,18 @@ fn example() -> bool {
 
 `json!` accepts nested arrays and objects, string keys, JSON literal tokens, identifiers and parenthesized serializable expressions. Use parentheses for signed or typed expressions. Each literal token has 256 bytes of scratch space. The result borrows the supplied document.
 
+Use `pointer_mut(&mut doc, b"/items/1", 8)` to borrow an existing slot
+exclusively. The returned `ValueMut` offers `get()`, `replace(&item)` and
+`take()`. Taking a subtree returns an independent document of the same
+capacity and leaves JSON null in the original slot. An empty pointer
+targets the root. Missing paths and failed edits preserve the source.
+
+A guard cannot expose a direct mutable reference into the packed tree.
+Replacement builds a temporary document and commits it only on success.
+Budget stack space for an additional document during replacement and
+two when taking a nested subtree. The operation takes linear time in
+the size of the document plus the cost of path lookup.
+
 [Pointer edits](tests/edit.rt) build a new document in caller storage. The source stays available, and errors clear the destination. `replace` requires an existing member. `add` inserts before an array index, appends at `/-`, or writes an object member. It replaces an existing key and requires the parent to exist. `remove` deletes an existing member. Only `add` and `replace` accept an empty path to replace the root. These operations keep sibling order and reject ambiguous duplicate keys.
 
 ## Typed values and output
