@@ -2,6 +2,8 @@
 
 A JSON adapter for [Ravel](https://github.com/KiwiPopLLC/ravel) in [Rattle](https://github.com/anthropics/rattle). Parse into a borrowed [Value](https://docs.rs/serde_json/latest/serde_json/value/enum.Value.html)-style view, deserialize typed data or write directly into caller storage. No runtime, allocator or network dependency.
 
+For generic field and element helpers, import `ravel::DeserializerExt` or `ravel::SerializerExt`. The typed writer helpers require droppable inputs.
+
 ## Read any JSON value
 
 ```rattle
@@ -110,19 +112,15 @@ counts bytes already transferred. See the [buffer tests](tests/buffers.rt).
 
 ## Build and test
 
-All executable source, including the tests, is Rattle. The [crates](crates)
-file lists crate roots and their dependencies in the format read by the
-[pinned Rattle Stage 0 compiler](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/reference/stage0).
-Keep a sibling `ravel` checkout for the serializer traits and bootstrap core.
+Use the self-hosted compiler from [Rattle 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56). Keep the upstream checkout named `rattle` beside `ravel` and `ravel-json`. The manifest uses the upstream standard core. Run the following from this repository for a quick test on x86-64 Linux.
 
-Build AnTT for that revision. Set `ANTT` to its absolute executable path
-and `X86_MODEL` to the checkout’s `x86-model` directory. Use paths without
-spaces and a fresh `WORK` directory for each build. Point `SKIPPED` and
-`UNCOMPILED` at an empty file so unsupported items fail the build.
+```bash
+mapfile -t inputs < <(sed 's/ /=/; s/ /,/g' crates)
+rattle build --unproved --library-crates core --crate-name app --output ./test-app "${inputs[@]}" && ./test-app
+```
 
-From the repository root, invoke the compiler as
-`stage0.sh --unproved crates ./test-app`. Check that the compiler reports
-`skipped`, `uncompiled` and `stubs` are empty. Run `./test-app` on x86-64
-Linux or `qemu-x86_64 -cpu max ./test-app` on ARM Linux. A zero exit
-status means the tests passed. Stage 0 does not verify source contracts
-or borrowing. Use trusted local fixtures only.
+### Proof scope
+
+The fast test skips verification. A verified build must pass the contracts, theorem and typing steps for the libraries, then check the application's theorem and Linux verdict. Include [proofs/Lib.antt](proofs/Lib.antt) as `--antt Lib.antt=proofs/Lib.antt` in this library's theorem step. It selects the standard core tactic.
+
+The crate root uses plain Rattle. Modules marked `#![dialect(Rust)]` use runtime bounds and arithmetic checks, and integer casts there can truncate. The proof covers safety under the declared contracts. It allows panics and does not establish complete format correctness. Run the test program as a separate behavior check.

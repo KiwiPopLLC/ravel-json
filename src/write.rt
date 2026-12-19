@@ -1,3 +1,4 @@
+#![dialect(Rust)]
 use crate::{Kind, Error};
 
 struct Writer<'a, const M: usize> {
@@ -156,7 +157,7 @@ pub fn encode<T: ravel::Encode, const M: usize>(value: &T, output: &mut [u8; M])
     }
 }
 
-#[derive(Copy)]
+#[derive(Clone, Copy)]
 enum Frame { ArrayStart, ArrayNext, ObjectStart, ObjectNext, Value }
 
 /// A direct serializer. Every open frame accounts for at least one

@@ -1,3 +1,4 @@
+use ravel::{DeserializerExt};
 use ravel::{Deserializer, Serializer, Optional};
 use ravel_json::{Document, Error, Kind, parse_value, pointer, to_writer, to_writer_pretty, StreamDeserializer};
 

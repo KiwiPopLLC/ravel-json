@@ -1,3 +1,4 @@
+#![dialect(Rust)]
 //! RFC 6901 pointers expressed as UTF-8. Each lookup borrows the
 //! original document. Object names are decoded into a reusable buffer.
 use crate::{Value, Error, Kind};
