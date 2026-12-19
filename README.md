@@ -2,6 +2,8 @@
 
 A JSON adapter for [Ravel](https://github.com/KiwiPopLLC/ravel) in [Rattle](https://github.com/anthropics/rattle). Parse into a borrowed [Value](https://docs.rs/serde_json/latest/serde_json/value/enum.Value.html)-style view, deserialize typed data or write directly into caller storage. No runtime, allocator or network dependency.
 
+[serde_json compatibility and remaining differences](PARITY.md)
+
 ## Read any JSON value
 
 ```rattle
