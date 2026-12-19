@@ -12,6 +12,8 @@ fn same<const N: usize, const M: usize>(output: &[u8; N], n: usize, expected: &[
 }
 
 pub fn test() -> u8 {
+    let result = sorting();
+    if result != 0 { return result; }
     let mut doc = Document::<64, 256>::new();
     let mut buf = [0u8; 256];
     let len = super::load(b"{\"a/b\":{\"~x\":[null,false,true,-0,-10.300E-7,\"\\ud83d\\ude00\",{},[]]},\"\":\"ok\"}", &mut buf);
@@ -136,5 +138,19 @@ fn errors() -> u8 {
     match stream.next(&mut doc) { Err(e) => if e.offset != 8 { return 101; }, _ => return 102 }
     if doc.complete() { return 103; }
     match stream.next(&mut doc) { Ok(false) => {}, _ => return 104 }
+    0
+}
+
+fn sorting() -> u8 {
+    let mut doc = Document::<32, 128>::new();
+    let mut buf = [0u8; 256];
+    let n = super::load(b"{\"z\":[{\"b\":2,\"a\":1},0],\"ab\":{},\"a\":null,\"\":[]}", &mut buf);
+    if let Err(_) = parse_value(&buf, n, &mut doc) { return 225; }
+    if let Err(_) = doc.sort_all_objects() { return 226; }
+    if let Err(_) = doc.sort_all_objects() { return 227; }
+    let root = match doc.root() { Ok(v) => v, _ => return 228 };
+    let written = match to_writer(&root, &mut buf) { Ok(v) => v, _ => return 229 };
+    if !same(&buf, written, b"{\"\":[],\"a\":null,\"ab\":{},\"z\":[{\"a\":1,\"b\":2},0]}") { return 230; }
+    match pointer(&root, b"/z/0/b", 6) { Ok(v) => if !v.equals(b"2", 1) { return 231; }, _ => return 232 }
     0
 }
