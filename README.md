@@ -418,3 +418,14 @@ with Ravel's `ser::Display`. The same quoting rules apply in object keys
 and values. The formatting limit is 4096 UTF-8 bytes before JSON escaping.
 See `tests/general.rt` for a formatted key and nested tuple and struct
 variants using `end_variant()`.
+
+### Defaults on named enum fields
+
+The [enum tests](tests/derive.rt) exercise missing fields, conflicting
+aliases, ignored input, conditional output and untagged fallback.
+In `ravel::record!`, put a field's `#[ravel(default = 5)]` after its
+rename and alias attributes. For conditional output with a default,
+write `#[ravel(skip_serializing_if = omit_zero, default = 0)]` where
+`omit_zero` takes a reference to the field. A missing key uses the
+default. A present value, including JSON null, must decode to the field
+type. These options require the matching Ravel update.

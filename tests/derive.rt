@@ -21,6 +21,7 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    let rc = variant_defaults(); if rc != 0 { return rc; }
     let rc = enum_fields(); if rc != 0 { return rc; }
     let rc = overrides(); if rc != 0 { return rc; }
     let rc = variant_names(); if rc != 0 { return rc; }
@@ -743,5 +744,133 @@ fn overrides() -> u8 {
         b"{\"Named\":{\"uid\":5}}") { return 227; }
     if !encoded::<AliasAdjacent, 32, 33>(b"{\"type\":\"Named\",\"data\":{\"id\":5}}",
         b"{\"type\":\"Named\",\"data\":{\"uid\":5}}") { return 228; }
+    0
+}
+
+fn omit_zero(v: &u8) -> bool { *v == 0 }
+
+ravel::record! {
+    enum SaveRequest {
+        Save {
+            #[ravel(skip_serializing)]
+            pin: u8,
+            #[ravel(skip_deserializing = 5)]
+            server: u8,
+            #[ravel(rename = "n")]
+            #[ravel(alias = "old")]
+            #[ravel(skip_serializing_if = omit_zero, default = 0)]
+            amount: u8,
+            #[ravel(default = 5)]
+            cost: u8,
+        },
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "kind")]
+    enum SaveCommand {
+        Save {
+            #[ravel(skip = 0)]
+            cache: u8,
+            #[ravel(skip_serializing)]
+            pin: u8,
+            #[ravel(skip_deserializing = 5)]
+            server: u8,
+            #[ravel(skip_serializing_if = omit_zero, default = 0)]
+            n: u8,
+            #[ravel(default = 5)]
+            cost: u8,
+        },
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "kind", content = "data")]
+    enum SaveMessage {
+        Save {
+            #[ravel(skip_serializing)]
+            pin: u8,
+            #[ravel(skip_deserializing = 5)]
+            server: u8,
+            #[ravel(skip_serializing_if = omit_zero, default = 0)]
+            n: u8,
+            #[ravel(default = 5)]
+            cost: u8,
+        },
+    }
+}
+
+ravel::record! {
+    #[ravel(untagged)]
+    enum SaveInput {
+        Save {
+            #[ravel(skip_serializing)]
+            pin: u8,
+            #[ravel(skip_deserializing = 5)]
+            server: u8,
+            #[ravel(skip_serializing_if = omit_zero, default = 0)]
+            n: u8,
+            #[ravel(default = 5)]
+            cost: u8,
+        },
+        Other { fallback: bool },
+    }
+}
+
+fn variant_defaults() -> u8 {
+    if !encoded::<SaveRequest, 18, 30>(
+        b"{\"Save\":{\"pin\":1}}", b"{\"Save\":{\"server\":5,\"cost\":5}}"
+    ) { return 110; }
+    if !encoded::<SaveRequest, 26, 36>(
+        b"{\"Save\":{\"pin\":1,\"old\":2}}", b"{\"Save\":{\"server\":5,\"n\":2,\"cost\":5}}"
+    ) { return 111; }
+    if !encoded::<SaveRequest, 32, 0>(
+        b"{\"Save\":{\"pin\":1,\"n\":3,\"old\":4}}", b""
+    ) { return 112; }
+    if !encoded::<SaveRequest, 12, 30>(
+        b"{\"Save\":[1]}", b"{\"Save\":{\"server\":5,\"cost\":5}}"
+    ) { return 113; }
+    if !encoded::<SaveRequest, 18, 0>(
+        b"{\"Save\":[1,2,3,4]}", b""
+    ) { return 114; }
+    if !encoded::<SaveCommand, 23, 35>(
+        b"{\"kind\":\"Save\",\"pin\":1}", b"{\"kind\":\"Save\",\"server\":5,\"cost\":5}"
+    ) { return 115; }
+    if !encoded::<SaveCommand, 50, 35>(
+        b"{\"kind\":\"Save\",\"pin\":1,\"cache\":false,\"server\":\"x\"}", b"{\"kind\":\"Save\",\"server\":5,\"cost\":5}"
+    ) { return 116; }
+    if !encoded::<SaveCommand, 10, 35>(
+        b"[\"Save\",1]", b"{\"kind\":\"Save\",\"server\":5,\"cost\":5}"
+    ) { return 117; }
+    if !encoded::<SaveCommand, 14, 41>(
+        b"[\"Save\",1,2,3]", b"{\"kind\":\"Save\",\"server\":5,\"n\":2,\"cost\":3}"
+    ) { return 118; }
+    if !encoded::<SaveCommand, 16, 0>(
+        b"[\"Save\",1,2,3,4]", b""
+    ) { return 119; }
+    if !encoded::<SaveMessage, 32, 44>(
+        b"{\"kind\":\"Save\",\"data\":{\"pin\":1}}", b"{\"kind\":\"Save\",\"data\":{\"server\":5,\"cost\":5}}"
+    ) { return 120; }
+    if !encoded::<SaveMessage, 38, 44>(
+        b"{\"kind\":\"Save\",\"data\":{\"pin\":1,\"n\":0}}", b"{\"kind\":\"Save\",\"data\":{\"server\":5,\"cost\":5}}"
+    ) { return 121; }
+    if !encoded::<SaveMessage, 47, 44>(
+        b"{\"kind\":\"Save\",\"data\":{\"pin\":1,\"n\":0,\"cost\":0}}", b"{\"kind\":\"Save\",\"data\":{\"server\":5,\"cost\":0}}"
+    ) { return 122; }
+    if !encoded::<SaveMessage, 26, 0>(
+        b"{\"kind\":\"Save\",\"data\":[1]}", b""
+    ) { return 123; }
+    if !encoded::<SaveInput, 9, 21>(
+        b"{\"pin\":1}", b"{\"server\":5,\"cost\":5}"
+    ) { return 124; }
+    if !encoded::<SaveInput, 34, 17>(
+        b"{\"pin\":1,\"n\":null,\"fallback\":true}", b"{\"fallback\":true}"
+    ) { return 125; }
+    if !encoded::<SaveInput, 18, 0>(
+        b"{\"pin\":1,\"n\":null}", b""
+    ) { return 126; }
+    if !encoded::<SaveInput, 15, 21>(
+        b"{\"pin\":1,\"n\":0}", b"{\"server\":5,\"cost\":5}"
+    ) { return 127; }
     0
 }
