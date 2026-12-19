@@ -172,3 +172,9 @@ returned by `keys`, `values` and `iter` work in both directions.
 Lookups scan at most N slots. `append` uses a temporary copy of the
 destination and leaves both inputs unchanged on capacity failure.
 For compiled examples see [the map tests](tests/map.rt).
+
+`Map::iter_mut()` yields immutable keys with mutable values.
+`values_mut()` skips the keys. Finish using each borrowed item before
+advancing its cursor. `into_values()` owns a snapshot of the copyable map
+and returns values by value. All three support `next()`, `next_back()`
+and `len()` on the remaining range, in insertion order.

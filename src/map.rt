@@ -263,3 +263,82 @@ macro_rules! projection {
 
 projection!(Keys, keys, Text, 0);
 projection!(Values, values, T, 1);
+
+/// Each mutable item borrows the cursor until the next step.
+#[derive(Drop)]
+pub struct IterMut<'a, T, const N: usize> {
+    map: &'a mut Map<T, N>,
+    front: usize,
+    back: usize,
+}
+
+#[derive(Drop)]
+pub struct ValuesMut<'a, T, const N: usize> { inner: IterMut<'a, T, N> }
+
+#[derive(Copy)]
+pub struct IntoValues<T, const N: usize> { map: Map<T, N>, front: usize, back: usize }
+
+impl<T: core::Copy, const N: usize> Map<T, N> {
+    pub fn iter_mut(&mut self) -> IterMut<'_, T, N> {
+        let back = self.len();
+        IterMut { map: self, front: 0, back }
+    }
+
+    pub fn values_mut(&mut self) -> ValuesMut<'_, T, N> {
+        ValuesMut { inner: self.iter_mut() }
+    }
+
+    pub fn into_values(self) -> IntoValues<T, N> {
+        IntoValues { map: self, front: 0, back: self.len() }
+    }
+}
+
+impl<'a, T: core::Copy, const N: usize> IterMut<'a, T, N> {
+    pub fn len(&self) -> usize { self.back - self.front }
+
+    fn item(&mut self, at: usize) -> core::Option<(&Text, &mut T)> {
+        match self.map.pairs.get_mut(at) {
+            Ok(pair) => Some((&pair.0, &mut pair.1)),
+            Err(_) => None,
+        }
+    }
+
+    pub fn next(&mut self) -> core::Option<(&Text, &mut T)> {
+        if self.front == self.back { return None; }
+        let at = self.front;
+        self.front += 1;
+        self.item(at)
+    }
+
+    pub fn next_back(&mut self) -> core::Option<(&Text, &mut T)> {
+        if self.front == self.back { return None; }
+        self.back -= 1;
+        let at = self.back;
+        self.item(at)
+    }
+}
+
+impl<'a, T: core::Copy, const N: usize> ValuesMut<'a, T, N> {
+    pub fn len(&self) -> usize { self.inner.len() }
+    pub fn next(&mut self) -> core::Option<&mut T> {
+        match self.inner.next() { Some(pair) => Some(pair.1), None => None }
+    }
+    pub fn next_back(&mut self) -> core::Option<&mut T> {
+        match self.inner.next_back() { Some(pair) => Some(pair.1), None => None }
+    }
+}
+
+impl<T: core::Copy, const N: usize> IntoValues<T, N> {
+    pub fn len(&self) -> usize { self.back - self.front }
+    pub fn next(&mut self) -> core::Option<T> {
+        if self.front == self.back { return None; }
+        let at = self.front;
+        self.front += 1;
+        match self.map.pairs.get(at) { Ok(pair) => Some(pair.1), Err(_) => None }
+    }
+    pub fn next_back(&mut self) -> core::Option<T> {
+        if self.front == self.back { return None; }
+        self.back -= 1;
+        match self.map.pairs.get(self.back) { Ok(pair) => Some(pair.1), Err(_) => None }
+    }
+}

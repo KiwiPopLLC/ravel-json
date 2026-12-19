@@ -14,6 +14,8 @@ fn encoded<const N: usize>(map: &Map<u32, 3>, expected: &[u8; N]) -> bool {
 }
 
 pub fn test() -> u8 {
+    let cursor = cursors();
+    if cursor != 0 { return cursor; }
     let rc = mixed();
     if rc != 0 { return rc; }
     let mut doc = Document::<16, 64>::new();
@@ -87,4 +89,37 @@ fn mixed() -> u8 {
         i += 1;
     }
     0
+}
+
+fn cursors() -> u8 {
+    let mut doc = Document::<16, 64>::new();
+    let input = b"{\"a\":1,\"b\":2,\"c\":3}";
+    let mut map: Map<u32, 3> = match from_slice(input, 19, &mut doc) { Ok(v) => v, _ => return 170 };
+    {
+        let mut it = map.iter_mut();
+        match it.next() {
+            Some((key, value)) => {
+                if key.bytes()[0] != 97 { return 171; }
+                *value += 10;
+            }
+            None => return 172,
+        }
+        match it.next_back() { Some((_, v)) => *v += 30, None => return 173 }
+        if it.len() != 1 { return 174; }
+        match it.next_back() { Some((_, v)) => *v += 20, None => return 175 }
+        if let Some(_) = it.next() { return 176; }
+    }
+    {
+        let mut it = map.values_mut();
+        match it.next_back() { Some(v) => *v += 1, None => return 177 }
+        match it.next() { Some(v) => *v += 2, None => return 178 }
+        if it.len() != 1 { return 179; }
+    }
+    if !encoded(&map, b"{\"a\":13,\"b\":22,\"c\":34}") { return 180; }
+    let mut values = map.into_values();
+    match values.next() { Some(13) => {}, _ => return 181 }
+    match values.next_back() { Some(34) => {}, _ => return 182 }
+    match values.next() { Some(22) => {}, _ => return 183 }
+    if values.len() != 0 { return 184; }
+    match values.next_back() { None => 0, _ => 185 }
 }
