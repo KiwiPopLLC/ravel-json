@@ -282,6 +282,15 @@ independently with `from_slice`. The test cancels a partial read, resumes
 the first record, checks a malformed line and reads a final valid record
 without a trailing newline.
 
+Run the `crates-rokio` test binary with `--stdio` to process JSON Lines
+from standard input. For example, `{"ok":true,"id":42}` produces
+`{"id":42,"ok":true}` on stdout. Each valid item is flushed immediately.
+Malformed JSON and type errors produce `invalid record` on stderr and
+processing continues. This fixture accepts UTF-8 lines up to 256 bytes
+with a 32-entry document. Stream errors, invalid UTF-8 and oversized
+lines end the process with a nonzero exit code. It requires Rokio's
+`io::stdin`, `io::stdout` and `io::stderr`.
+
 The [record tests](tests/derive.rt) exercise Ravel's `skip_serializing`,
 `skip_deserializing` and `skip_serializing_if` with renamed fields, aliases,
 default values and positional arrays. Skipping an entry during output

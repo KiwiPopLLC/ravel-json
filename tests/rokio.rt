@@ -34,6 +34,7 @@ async fn round_trip(file: &mut File) -> u8 {
 }
 
 async fn run() -> u8 {
+    if stdio_mode() { return stdio_lines().await; }
     match rokio::time::timeout(1000, transports()).await { Ok(0) => {}, Ok(n) => return n, _ => return 39 }
     let rc = partial().await;
     if rc != 0 { return rc; }
@@ -200,4 +201,49 @@ async fn framed() -> u8 {
     if let Err(_) = to_writer(&mut stream, &43u32, &mut bytes).await { return 56; }
     if let Err(_) = stream.flush().await { return 57; }
     match b.read_u16().await { Ok(13363) => 0, _ => 58 }
+}
+
+// Optional pipeline fixture. A bad record must not contaminate stdout or
+// prevent the next complete line from being decoded.
+fn stdio_mode() -> bool {
+    let args = core::process::arguments();
+    let mut i = 0usize;
+    while i < args.len() && args.byte(i) != 0 { i += 1; }
+    i += 1;
+    if i + 8 != args.len() { return false; }
+    let name = b"--stdio";
+    let mut j = 0usize;
+    while j < 7 {
+        if args.byte(i + j) != name[j] { return false; }
+        j += 1;
+    }
+    true
+}
+
+async fn stdio_lines() -> u8 {
+    use rokio::io::{stdin, stdout, stderr, AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let mut lines = BufReader::<_, 32>::new(stdin()).lines::<256>();
+    let mut out = stdout();
+    let mut err = stderr();
+    let mut doc = Document::<32, 256>::new();
+    let mut bytes = [0u8; 64];
+    loop {
+        let line = match lines.next_line().await {
+            Ok(core::Option::Some(line)) => line,
+            Ok(core::Option::None) => return 0,
+            Err(_) => return 120,
+        };
+        let result: Result<Item, Error> = ravel_json::from_slice(&line.bytes, line.len, &mut doc);
+        match result {
+            Ok(item) => {
+                if let Err(_) = to_writer(&mut out, &item, &mut bytes).await { return 121; }
+                if let Err(_) = out.write_all(b"\n", 1).await { return 122; }
+                if let Err(_) = out.flush().await { return 123; }
+            },
+            Err(_) => {
+                if let Err(_) = err.write_all(b"invalid record\n", 15).await { return 124; }
+                if let Err(_) = err.flush().await { return 125; }
+            },
+        }
+    }
 }
