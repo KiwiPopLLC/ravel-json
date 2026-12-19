@@ -1,0 +1,125 @@
+#![dialect(Rust)]
+use ravel::{Deserialize, Deserializer, Optional, Problem, Sequence, Serialize, Text};
+use ravel_json::{Batch, Document, Error, Kind, OwnedValue, from_slice, from_slice_detailed, json, to_writer};
+
+#[derive(Serialize, Deserialize)]
+#[ravel(deny_unknown_fields)]
+struct Check {
+    context: Text,
+    pipeline: Text,
+    #[ravel(default)]
+    pipeline_id: Text,
+}
+
+#[derive(Serialize, Deserialize)]
+#[ravel(deny_unknown_fields)]
+struct Checkpoint {
+    summary: Text,
+    skills: Sequence<Text, 3>,
+    #[ravel(default, skip_serializing_if = "Option::is_none")]
+    focus: Optional<Text>,
+    #[ravel(skip_serializing_if = "Option::is_none")]
+    target: Optional<u8>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Cursor {
+    #[ravel(rename = "RecipeID", alias = "recipe_id")]
+    recipe_id: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Plan {
+    complete: Optional<bool>,
+    #[ravel(default)]
+    changes: OwnedValue<16, 64>,
+}
+
+fn output<T: Serialize, const N: usize>(value: &T, expected: &[u8; N]) -> bool {
+    let mut buf = [0u8; 256];
+    match to_writer(value, &mut buf) { Ok(n) => if n != N { return false; }, _ => return false }
+    let mut i = 0usize;
+    while i < N {
+        if buf[i] != expected[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn records() -> u8 {
+    let mut doc = Document::<48, 256>::new();
+    let mut buf = [0u8; 256];
+    let n = super::load(b"{\"context\":\"ci\",\"pipeline\":\"verify\"}", &mut buf);
+    let check: Check = match from_slice(&buf, n, &mut doc) { Ok(v) => v, Err(_) => return 201 };
+    if check.pipeline_id.len() != 0 { return 202; }
+    let n = super::load(b"{\"context\":\"ci\",\"pipeline\":\"verify\",\"bad\":0}", &mut buf);
+    let strict: Result<Check, Error> = from_slice(&buf, n, &mut doc);
+    match strict { Err(Error { kind: Kind::Schema(ravel::Error::UnknownField(_)), .. }) => {}, _ => return 203 }
+    let n = super::load(b"{\"summary\":\"ok\",\"skills\":[],\"focus\":null}", &mut buf);
+    let checkpoint: Checkpoint = match from_slice(&buf, n, &mut doc) { Ok(v) => v, Err(_) => return 204 };
+    if !output(&checkpoint, b"{\"summary\":\"ok\",\"skills\":[]}") { return 205; }
+    let n = super::load(b"{\"summary\":\"ok\",\"skills\":[],\"target\":0}", &mut buf);
+    let zero: Checkpoint = match from_slice(&buf, n, &mut doc) { Ok(v) => v, Err(_) => return 206 };
+    if !output(&zero, b"{\"summary\":\"ok\",\"skills\":[],\"target\":0}") { return 207; }
+    let n = super::load(b"{\"recipe_id\":42}", &mut buf);
+    let cursor: Cursor = match from_slice(&buf, n, &mut doc) { Ok(v) => v, Err(_) => return 208 };
+    if !output(&cursor, b"{\"RecipeID\":42}") { return 209; }
+    let n = super::load(b"{\"RecipeID\":42,\"recipe_id\":42}", &mut buf);
+    let conflict: Result<Cursor, Error> = from_slice(&buf, n, &mut doc);
+    match conflict { Err(Error { kind: Kind::Schema(ravel::Error::DuplicateKey), .. }) => {}, _ => return 210 }
+    let n = super::load(b"{\"context\":\"ci\",\"pipeline\":null}", &mut buf);
+    let invalid: Result<Check, Error> = from_slice_detailed(&buf, n, &mut doc);
+    match invalid {
+        Err(Error { kind: Kind::Schema(ravel::Error::AtField(key, Problem::TypeMismatch)), .. }) =>
+            if key.len() != 8 { return 211; },
+        _ => return 212,
+    }
+    let n = super::load(b"[1,false]", &mut buf);
+    let invalid: Result<[u8; 2], Error> = from_slice_detailed(&buf, n, &mut doc);
+    match invalid { Err(Error { kind: Kind::Schema(ravel::Error::AtIndex(1, Problem::TypeMismatch)), .. }) => 0, _ => 213 }
+}
+
+fn dynamic() -> u8 {
+    let mut doc = Document::<48, 256>::new();
+    let mut buf = [0u8; 256];
+    let n = super::load(b"{\"changes\":[{\"n\":1.00e2}]}", &mut buf);
+    let plan: Plan = match from_slice(&buf, n, &mut doc) { Ok(v) => v, Err(_) => return 214 };
+    let empty: Plan = match from_slice(b"{}", 2, &mut doc) { Ok(v) => v, Err(_) => return 215 };
+    if !output(&plan, b"{\"complete\":null,\"changes\":[{\"n\":1.00e2}]}") { return 216; }
+    if !output(&empty, b"{\"complete\":null,\"changes\":null}") { return 217; }
+    let root = match plan.changes.root() { Ok(v) => v, Err(_) => return 218 };
+    let mut items = match root.as_array() { Ok(v) => v, Err(_) => return 219 };
+    let obj = match items.next() { Ok(v) => v, Err(_) => return 220 };
+    let mut pairs = match obj.as_object() { Ok(v) => v, Err(_) => return 221 };
+    match pairs.next_entry() { Ok((k, v)) => if !k.equals(b"n", 1) || !v.is_number() { return 222; }, _ => return 223 }
+    match obj.lookup(b"missing") { Ok(Optional::None) => {}, _ => return 224 }
+    let dup = match json!(&mut doc, {"ignored":[{"x":1,"x":2}]}) { Ok(v) => v, Err(_) => return 225 };
+    match dup.validate_unique() { Err(ravel::Error::DuplicateKey) => 0, _ => 226 }
+}
+
+pub fn run() -> u8 {
+    let status = records();
+    if status != 0 { return status; }
+    let status = dynamic();
+    if status != 0 { return status; }
+    let mut doc = Document::<48, 256>::new();
+    let cursor = Cursor { recipe_id: 8 };
+    let key = "ids";
+    let root = match json!(&mut doc, {(key): [cursor.recipe_id, 1 + 2, null], "v": cursor.recipe_id}) {
+        Ok(v) => v, Err(_) => return 227,
+    };
+    let mut batch = match Batch::<48, 256>::new(&root) { Ok(v) => v, Err(_) => return 228 };
+    if let Err(_) = batch.set(b"/a/b/c", &true) { return 229; }
+    if let Err(_) = batch.set(b"/ids/0", &10u8) { return 230; }
+    if let Err(_) = batch.add(b"/ids/-", &4u8) { return 231; }
+    if let Err(_) = batch.remove(b"/v") { return 232; }
+    let edited = match batch.finish() { Ok(v) => v, Err(_) => return 233 };
+    let result = match edited.root() { Ok(v) => v, Err(_) => return 234 };
+    if !output(&result, b"{\"ids\":[10,3,null,4],\"a\":{\"b\":{\"c\":true}}}") { return 235; }
+    let mut failed = match Batch::<48, 256>::new(&root) { Ok(v) => v, Err(_) => return 236 };
+    if let Err(_) = failed.remove(b"/v") { return 237; }
+    if let Ok(_) = failed.set(b"/ids/8", &true) { return 238; }
+    if let Ok(_) = failed.finish() { return 239; }
+    if !output(&root, b"{\"ids\":[8,3,null],\"v\":8}") { return 240; }
+    0
+}

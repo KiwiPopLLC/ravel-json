@@ -46,11 +46,30 @@ fn example() -> bool {
 }
 ```
 
-`json!` accepts nested arrays and objects, string keys, JSON literal tokens, identifiers and parenthesized serializable expressions. Use parentheses for signed or typed expressions. Each literal token has 256 bytes of scratch space. The result borrows the supplied document.
+`json!` accepts nested arrays and objects, string keys, JSON literal tokens, identifiers and parenthesized serializable expressions. Object keys can also be identifiers or parenthesized expressions that serialize as strings. Field access, method calls and arithmetic expressions work as values. Keep complex expressions parenthesized to reduce macro expansion depth. Each literal token has 256 bytes of scratch space. The result borrows the supplied document.
 
 [Pointer edits](tests/edit.rt) build a new document in caller storage. The source stays available, and errors clear the destination. `replace` requires an existing member. `add` inserts before an array index, appends at `/-`, or writes an object member. It replaces an existing key and requires the parent to exist. `remove` deletes an existing member. Only `add` and `replace` accept an empty path to replace the root. These operations keep sibling order and reject ambiguous duplicate keys.
 
+### Multiple edits
+
+Use `Batch<E, B>` to stage updates without changing the original. It holds two documents and rebuilds the current tree once per edit. `set` creates missing object parents and converts null parents to objects. Array indices must already exist. `add` inserts or appends, and `remove` requires an existing target. Preserve the first returned error. After a failed operation the batch refuses further edits and `finish` returns an unbalanced schema error. Only a successful finish publishes the new document.
+
+```rattle
+use ravel_json::{Batch, Document, Error, Value};
+
+fn annotate(value: &Value<'_, 48, 256>) -> Result<Document<48, 256>, Error> {
+    let mut batch = match Batch::<48, 256>::new(value) { Ok(v) => v, Err(e) => return Err(e) };
+    if let Err(e) = batch.set(b"/metadata/verified", &true) { return Err(e); }
+    batch.finish()
+}
+```
+
 ## Typed values and output
+
+These APIs require the matching Ravel revision with `OwnedValue` and forward traversal. The [parity tests](tests/parity.rt) exercise strict models, missing optionals, aliases, dynamic fields, computed keys and failed edits.
+
+Use `OwnedValue<E, B>` in a derived struct to retain arbitrary JSON after reusing the parser document. Each field owns its own bounded document. `#[ravel(default)]` initializes it to null. Select a subtree with `lookup`, `pointer` or `get_index` and call `decode()` on the borrowed view to convert just that subtree. For strict inputs call `validate_unique()` on the root before decoding to reject duplicate keys anywhere, including ignored branches. Ordinary dynamic views preserve duplicates.
+
 
 `from_slice(input, len, &mut doc)` and its alias `from_str` decode any `ravel::Deserialize` type. The typed result owns its data. `from_value` and `to_value` convert between a document and a typed value. The [compiled examples](tests/general.rt) include nested tuples, optional fields and tagged results. The [derived client example](tests/derive.rt) combines `#[derive(Serialize, Deserialize)]` with `ravel::record!` for field renaming, missing defaults and skipped local state.
 
@@ -107,6 +126,8 @@ counts bytes already transferred. See the [buffer tests](tests/buffers.rt).
 - `parse`, `write`, `decode` and `encode` retain the original `ravel::Object` and `Encode`/`Decode` API for [small records](tests/main.rt). Only these helpers limit objects to eight distinct fields, 128-byte keys or string values, signed 32-bit integers and integer lists with up to 64 nested bracket or integer tokens.
 
 ## Errors
+
+`from_slice_detailed` adds the innermost available canonical field or sequence index and `ravel::Problem` to common schema failures. Match `Kind::Schema(ravel::Error::AtField(key, problem))` or `AtIndex`. Schema context is separate from byte offsets. The offset for typed errors remains the end of the input. Use `from_slice` to retain the original unannotated errors.
 
 `Error` carries a `Kind` and a zero-based byte `offset` into the input, pointer or output. A truncated token points to EOF. A typed conversion error after parsing points to the end of the input. `Kind::Schema` preserves Ravel’s typed cause. An output capacity error points to the first byte that did not fit. Use `classify()` for the category or `location(input, len)` for one-based lines and byte columns. For typed stream reads a schema error points to the next cursor position.
 
