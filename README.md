@@ -334,3 +334,10 @@ with `preserve_order`, `remove` and `remove_entry` swap in the last member.
 Use `shift_remove` or `shift_remove_entry` to keep the other keys in order.
 Checked access and insertion return a Ravel `Result`. A vacant insertion
 into a full map returns `Error::Capacity` without changing the map.
+
+`ravel::ByteBuf<N>` reads a JSON string as decoded UTF-8 bytes or an
+integer array as raw bytes. Both serialize as an array, matching
+`serde_bytes::ByteBuf`. The [binary cases](tests/general.rt) include
+escaped NUL, multibyte text, 255, invalid numbers and capacity errors.
+The document parser still validates UTF-8 and surrogate pairs before
+deserialization, including when the target is binary.

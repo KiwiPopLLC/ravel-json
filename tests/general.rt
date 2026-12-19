@@ -12,6 +12,7 @@ fn same<const N: usize, const M: usize>(output: &[u8; N], n: usize, expected: &[
 }
 
 pub fn test() -> u8 {
+    let code = binary(); if code != 0 { return code; }
     let result = keys();
     if result != 0 { return result; }
     let result = sorting();
@@ -180,5 +181,25 @@ fn keys() -> u8 {
     if let Err(_) = writer.serialize_map() { return 240; }
     if let Ok(_) = writer.serialize_key(&[1i32, 2]) { return 241; }
     if let Ok(_) = writer.serialize_key(&()) { return 242; }
+    0
+}
+
+fn binary_case<const N: usize, const M: usize>(src: &[u8; N], expected: &[u8; M]) -> bool {
+    let mut doc = Document::<16, 64>::new();
+    let data: ravel::ByteBuf<4> = match ravel_json::from_slice(src, N, &mut doc) {
+        Ok(v) => v, Err(e) => return M == 0 && e.is_data(),
+    };
+    let mut out = [0u8; 32];
+    match to_writer(&data, &mut out) { Ok(n) => same(&out, n, expected), _ => false }
+}
+
+fn binary() -> u8 {
+    if !binary_case(b"\"A\\u0000\\u00e9\"", b"[65,0,195,169]") { return 171; }
+    if !binary_case(b"[65,0,195,169]", b"[65,0,195,169]") { return 172; }
+    if !binary_case(b"[]", b"[]") || !binary_case(b"[0,255]", b"[0,255]") { return 173; }
+    if !binary_case(b"[256]", b"") || !binary_case(b"[-1]", b"") { return 174; }
+    if !binary_case(b"[2.5]", b"") || !binary_case(b"null", b"") { return 175; }
+    if !binary_case(b"true", b"") || !binary_case(b"{}", b"") { return 176; }
+    if !binary_case(b"\"12345\"", b"") || !binary_case(b"[1,2,3,4,5]", b"") { return 177; }
     0
 }
