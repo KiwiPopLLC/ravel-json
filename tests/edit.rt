@@ -43,6 +43,8 @@ fn mutation() -> u8 {
 }
 
 pub fn test() -> u8 {
+    let bad = rejected(); if bad != 0 { return bad; }
+    let c = containers(); if c != 0 { return c; }
     let code = mutation();
     if code != 0 { return code; }
     let mut doc = Document::<48, 128>::new();
@@ -92,5 +94,102 @@ pub fn test() -> u8 {
     if let Ok(_) = remove(&root, b"", 0, &mut out) { return 136; }
     if let Err(_) = json!(&mut out, ["a/b", "a\nb", "a\"b"]) { return 161; }
     if !same(&out, b"[\"a/b\",\"a\\nb\",\"a\\\"b\"]") { return 162; }
+    0
+}
+
+fn keep(key: &ravel_json::Value<'_, 48, 128>, value: &ravel_json::Value<'_, 48, 128>) -> bool {
+    !key.equals(b"b", 1) && !value.is_null()
+}
+
+fn containers() -> u8 {
+    use core::Option::{None, Some};
+    let mut doc = Document::<48, 128>::new();
+    if let Err(_) = json!(&mut doc, {"z":true,"a":[{"b":1,"d":2,"a":3},[1,2]],"k":0}) { return 1; }
+    {
+        let mut root = match ravel_json::pointer_mut(&mut doc, b"", 0) { Ok(v) => v, _ => return 2 };
+        if let Some(_) = root.as_array_mut() { return 3; }
+        if let Ok(_) = root.get_mut(b"x", 1) { return 4; }
+        let mut a = match root.get_mut(b"a", 1) { Ok(v) => v, _ => return 5 };
+        if let Ok(_) = a.get_index_mut(2) { return 6; }
+        let mut first = match a.get_index_mut(0) { Ok(v) => v, _ => return 7 };
+        let mut map = match first.as_object_mut() { Some(v) => v, _ => return 8 };
+        match map.shift_insert(0, b"x/y~", 4, &false) { Ok(None) => {}, _ => return 9 }
+        match map.shift_insert(3, b"b", 1, &7u8) {
+            Ok(Some(v)) => if !same(&v, b"1") { return 10; }, _ => return 11,
+        }
+        if let Ok(_) = map.shift_insert(4, b"b", 1, &false) { return 12; }
+        if let Ok(_) = map.insert(b"\xff", 1, &true) { return 13; }
+        match map.insert(b"d", 1, &8u8) {
+            Ok(Some(v)) => if !same(&v, b"2") { return 14; }, _ => return 15,
+        }
+        if map.len() != 4 { return 16; }
+        let mut slot = match map.get_mut(b"x/y~", 4) { Ok(v) => v, _ => return 17 };
+        if let Err(_) = slot.replace(&[4u32, 9]) { return 18; }
+    }
+    if !same(&doc, b"{\"z\":true,\"a\":[{\"x/y~\":[4,9],\"d\":8,\"a\":3,\"b\":7},[1,2]],\"k\":0}") { return 19; }
+    {
+        let mut first = match ravel_json::pointer_mut(&mut doc, b"/a/0", 4) { Ok(v) => v, _ => return 20 };
+        let mut obj = match first.as_object_mut() { Some(v) => v, _ => return 21 };
+        match obj.shift_remove(b"z", 1) { Ok(None) => {}, _ => return 22 }
+        match obj.remove(b"d", 1) { Ok(Some(v)) => if !same(&v, b"8") { return 23; }, _ => return 24 }
+    }
+    if !same(&doc, b"{\"z\":true,\"a\":[{\"x/y~\":[4,9],\"b\":7,\"a\":3},[1,2]],\"k\":0}") { return 25; }
+    {
+        let mut first = match ravel_json::pointer_mut(&mut doc, b"/a/0", 4) { Ok(v) => v, _ => return 26 };
+        let mut obj = match first.as_object_mut() { Some(v) => v, _ => return 27 };
+        match obj.insert(b"n", 1, &f64::from_bits(9218868437227405312)) { Ok(None) => {}, _ => return 28 }
+        if let Err(_) = obj.retain(keep) { return 29; }
+        if let Err(_) = obj.sort_keys() { return 30; }
+    }
+    {
+        let mut slot = match ravel_json::pointer_mut(&mut doc, b"/a/1", 4) { Ok(v) => v, _ => return 31 };
+        if let Some(_) = slot.as_object_mut() { return 32; }
+        let mut arr = match slot.as_array_mut() { Some(v) => v, _ => return 33 };
+        if let Ok(_) = arr.insert(3, &true) { return 34; }
+        if let Err(_) = arr.insert(1, &false) { return 35; }
+        if let Err(_) = arr.push(&[3i32, 4]) { return 36; }
+        match arr.swap_remove(0) { Ok(v) => if !same(&v, b"1") { return 37; }, _ => return 38 }
+        match arr.pop() { Ok(Some(v)) => if !same(&v, b"2") { return 39; }, _ => return 40 }
+        let mut child = match arr.get_mut(1) { Ok(v) => v, _ => return 41 };
+        if let Err(_) = child.replace(&true) { return 42; }
+    }
+    if !same(&doc, b"{\"z\":true,\"a\":[{\"a\":3,\"x/y~\":[4,9]},[[3,4],true]],\"k\":0}") { return 43; }
+    {
+        let mut slot = match ravel_json::pointer_mut(&mut doc, b"/a", 2) { Ok(v) => v, _ => return 44 };
+        let mut arr = match slot.as_array_mut() { Some(v) => v, _ => return 45 };
+        match arr.remove(0) { Ok(v) => if !same(&v, b"{\"a\":3,\"x/y~\":[4,9]}") { return 46; }, _ => return 47 }
+        if let Err(_) = arr.clear() { return 48; }
+        if !arr.is_empty() { return 49; }
+        match arr.pop() { Ok(None) => {}, _ => return 50 }
+    }
+    if !same(&doc, b"{\"z\":true,\"a\":[],\"k\":0}") { return 51; }
+    0
+}
+
+fn rejected() -> u8 {
+    let mut d = Document::<48, 128>::new();
+    if let Err(_) = json!(&mut d, {"x":1,"x":2,"a":[],"z":3}) { return 52; }
+    {
+        let mut root = match ravel_json::pointer_mut(&mut d, b"", 0) { Ok(v) => v, _ => return 53 };
+        match root.get_mut(b"x", 1) {
+            Err(ravel_json::Error { kind: Kind::Schema(ravel::Error::DuplicateKey), .. }) => {},
+            _ => return 54,
+        }
+        let mut obj = match root.as_object_mut() { core::Option::Some(v) => v, _ => return 55 };
+        if let Ok(_) = obj.remove(b"x", 1) { return 56; }
+        if let Ok(_) = obj.insert(b"x", 1, &true) { return 57; }
+        if let Ok(_) = obj.shift_insert(1, b"x", 1, &true) { return 58; }
+        if let Ok(_) = obj.insert(b"n", 2, &false) { return 59; }
+    }
+    {
+        let mut slot = match ravel_json::pointer_mut(&mut d, b"/a", 2) { Ok(v) => v, _ => return 60 };
+        let mut list = match slot.as_array_mut() { core::Option::Some(v) => v, _ => return 61 };
+        // Replacement fits alone. Ancestors and siblings exceed 48 events.
+        match list.push(&[true; 38]) {
+            Err(ravel_json::Error { kind: Kind::Capacity, .. }) => {}, _ => return 62,
+        }
+        if !list.is_empty() { return 63; }
+    }
+    if !same(&d, b"{\"x\":1,\"x\":2,\"a\":[],\"z\":3}") { return 64; }
     0
 }

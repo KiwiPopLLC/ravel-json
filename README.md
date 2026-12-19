@@ -47,16 +47,43 @@ fn example() -> bool {
 `json!` accepts nested arrays and objects, string keys, JSON literal tokens, identifiers and parenthesized serializable expressions. Use parentheses for signed or typed expressions. Each literal token has 256 bytes of scratch space. The result borrows the supplied document.
 
 Use `pointer_mut(&mut doc, b"/items/1", 8)` to borrow an existing slot
-exclusively. The returned `ValueMut` offers `get()`, `replace(&item)` and
-`take()`. Taking a subtree returns an independent document of the same
-capacity and leaves JSON null in the original slot. An empty pointer
-targets the root. Missing paths and failed edits preserve the source.
+exclusively. The path is resolved once. An empty pointer selects the root.
+The returned `ValueMut` offers `get()`, `replace(&item)`, `take()` and
+`sort_all_objects()`. Taking a subtree returns an independent document of
+the same capacity and leaves JSON null in its place. Sorting affects only
+the selected subtree. Use `get_mut(b"key", 3)` and `get_index_mut(i)` for
+shorter child borrows. Keys passed directly need no pointer escaping.
 
-A guard cannot expose a direct mutable reference into the packed tree.
-Replacement builds a temporary document and commits it only on success.
-Budget stack space for an additional document during replacement and
-two when taking a nested subtree. The operation takes linear time in
-the size of the document plus the cost of path lookup.
+```rattle
+fn append(doc: &mut ravel_json::Document<48, 128>) -> bool {
+    let mut items = match ravel_json::pointer_mut(doc, b"/items", 6) {
+        Ok(v) => v, Err(_) => return false,
+    };
+    let mut array = match items.as_array_mut() {
+        core::Option::Some(a) => a, core::Option::None => return false,
+    };
+    match array.push(&42u32) { Ok(()) => true, Err(_) => false }
+}
+```
+
+- `as_array_mut()` offers `get_mut`, `insert`, `push`, `pop`, `remove`,
+  `swap_remove` and `clear`. Insertion at the end is valid. Removal
+  requires an existing index. Popping an empty array returns `Ok(None)`.
+- `as_object_mut()` offers `get_mut`, `insert`, `shift_insert`, `remove`,
+  `swap_remove`, `shift_remove`, `retain`, `sort_keys` and `clear`.
+  Pass keys as an array and used length. As with serde_json's
+  `preserve_order`, `remove` swaps the final entry into the gap.
+  `shift_remove` keeps the other keys in order. `retain` takes a function
+  pointer receiving borrowed, read-only key and value views. Named edits
+  reject ambiguous duplicate keys.
+- Removed and replaced members are returned as owned documents by the
+  container methods. Both views expose `len` and `is_empty`. Rattle
+  reports invalid indices and capacity failures through `Result`.
+
+Edits rebuild packed storage and commit only on success. Allow stack
+space for temporary documents of the same capacity, including the selected
+container, replacement or removed member and the rebuilt tree. Sorts
+operate in place. See the [nested edit tests](tests/edit.rt).
 
 [Pointer edits](tests/edit.rt) build a new document in caller storage. The source stays available, and errors clear the destination. `replace` requires an existing member. `add` inserts before an array index, appends at `/-`, or writes an object member. It replaces an existing key and requires the parent to exist. `remove` deletes an existing member. Only `add` and `replace` accept an empty path to replace the root. These operations keep sibling order and reject ambiguous duplicate keys.
 

@@ -48,7 +48,7 @@ mod literal;
 pub use literal::Builder;
 
 mod edit;
-pub use edit::{replace, add, remove, pointer_mut, ValueMut};
+pub use edit::{replace, add, remove, pointer_mut, ValueMut, ArrayMut, ObjectMut};
 
 mod raw;
 pub use raw::{RawValue, OwnedRawValue, from_raw, to_raw_value};
