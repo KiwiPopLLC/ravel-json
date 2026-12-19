@@ -21,6 +21,7 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    let rc = tuple_fields(); if rc != 0 { return rc; }
     let rc = wire_modes(); if rc != 0 { return rc; }
     let rc = variant_defaults(); if rc != 0 { return rc; }
     let rc = enum_fields(); if rc != 0 { return rc; }
@@ -953,5 +954,45 @@ fn wire_modes() -> u8 {
     if !encoded::<WireMode, 19, 0>(b"{\"output\":{\"id\":1}}", b"") { return 193; }
     if !encoded::<InternalMode, 21, 21>(b"{\"type\":\"old\",\"id\":7}", b"{\"type\":\"new\",\"id\":7}") { return 194; }
     if !encoded::<AdjacentMode, 33, 0>(b"{\"type\":\"legacy\",\"item\":[1,true]}", b"") { return 195; }
+    0
+}
+
+// Serde test_annotations.rs defaults and skipped tuple positions.
+ravel::record! {
+    struct Defaults(pub u8, #[ravel(default = 0)] u8, #[ravel(default = 123)] pub u8);
+}
+ravel::record! {
+    enum Positions {
+        Tuple(u8, #[ravel(default = 0)] u8, #[ravel(default = 123)] u8),
+        Mask(#[ravel(skip = 7)] u8, u8, #[ravel(skip_serializing_if = omit_zero, default = 0)] u8),
+    }
+}
+ravel::record! {
+    #[ravel(tag = "t", content = "c")]
+    enum AdjPositions {
+        Tuple(u8, #[ravel(skip_deserializing = 8)] u8, #[ravel(skip_serializing, default = 9)] u8),
+    }
+}
+ravel::record! {
+    #[ravel(untagged)]
+    enum Choices {
+        Numbers(u8, #[ravel(default = 3)] u8),
+        Check(u8, bool, #[ravel(skip = 0)] u8),
+    }
+}
+
+fn tuple_fields() -> u8 {
+    if !encoded::<Defaults, 3, 9>(b"[1]", b"[1,0,123]") { return 191; }
+    if !encoded::<Defaults, 7, 7>(b"[1,2,3]", b"[1,2,3]") { return 192; }
+    if !encoded::<Defaults, 2, 0>(b"[]", b"") { return 193; }
+    if !encoded::<Defaults, 8, 0>(b"[1,null]", b"") { return 194; }
+    if !encoded::<Defaults, 9, 0>(b"[1,2,3,4]", b"") { return 195; }
+    if !encoded::<Positions, 13, 19>(b"{\"Tuple\":[1]}", b"{\"Tuple\":[1,0,123]}") { return 196; }
+    if !encoded::<Positions, 14, 12>(b"{\"Mask\":[2,0]}", b"{\"Mask\":[2]}") { return 197; }
+    if !encoded::<Positions, 14, 14>(b"{\"Mask\":[2,5]}", b"{\"Mask\":[2,5]}") { return 198; }
+    if !encoded::<AdjPositions, 21, 23>(b"{\"t\":\"Tuple\",\"c\":[2]}", b"{\"t\":\"Tuple\",\"c\":[2,8]}") { return 199; }
+    if !encoded::<Choices, 3, 5>(b"[2]", b"[2,3]") { return 200; }
+    if !encoded::<Choices, 8, 8>(b"[2,true]", b"[2,true]") { return 201; }
+    if !encoded::<Choices, 7, 0>(b"[2,3,4]", b"") { return 202; }
     0
 }

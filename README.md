@@ -359,6 +359,13 @@ wrapping a record, map, unit or another internally tagged enum. Each
 layer consumes its own tag. Use distinct key names at every layer.
 Adjacent tagging also accepts scalar newtypes and tuples.
 
+The [tuple field tests](tests/derive.rt) exercise Ravel’s defaults and
+skip attributes. For example, a tuple variant with two trailing defaults
+can decode `{"Tuple":[1]}` and write `{"Tuple":[1,0,123]}`. A present
+`null` still fails for a required integer. Skipped positions emit no
+placeholder. Untagged decoding can try another tuple when a field
+has the wrong type.
+
 Ravel records with `#[ravel(deny_unknown_fields)]` classify unexpected
 object keys as data errors. A single-field `#[ravel(transparent)]`
 wrapper encodes its inner value directly. The [codec tests](tests/derive.rt)
