@@ -119,6 +119,8 @@ async fn respond<S: AsyncRead + AsyncWrite + Drop>(mut stream: S) -> u8 {
 }
 
 async fn transports() -> u8 {
+    let code = json_lines().await;
+    if code != 0 { return code; }
     let (client, server) = match rokio::net::UnixStream::pair() { Ok(v) => v, _ => return 40 };
     match rokio::future::join(send(client), respond(server)).await {
         (0, code) => if code != 0 { return code; }, (code, _) => return code,
@@ -135,4 +137,27 @@ async fn transports() -> u8 {
     match to_writer(&mut writer, &7u32, &mut bytes).await {
         Err(Error { kind: Kind::Io(-32), offset: 0 }) => 0, _ => 38,
     }
+}
+
+async fn json_lines() -> u8 {
+    use rokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let (mut writer, reader) = match rokio::net::UnixStream::pair() { Ok(v) => v, _ => return 41 };
+    let mut lines = BufReader::<_, 3>::new(reader).lines::<19>();
+    let mut doc = Document::<16, 64>::new();
+    if let Err(_) = writer.write_all(b"{\"id\":", 6).await { return 42; }
+    if let Ok(_) = rokio::time::timeout(2, lines.next_line()).await { return 43; }
+    let rest = b"42,\"ok\":true}\r\n{\n{\"id\":43,\"ok\":true}";
+    if let Err(_) = writer.write_all(rest, 36).await { return 44; }
+    if let Err(_) = writer.shutdown().await { return 45; }
+    let mut i = 0usize;
+    while i < 3 {
+        let line = match lines.next_line().await { Ok(core::Option::Some(v)) => v, _ => return 46 };
+        let value: Result<Item, Error> = ravel_json::from_slice(&line.bytes, line.len, &mut doc);
+        match value {
+            Ok(v) => if i == 1 || !v.ok || v.id != (if i == 0 { 42u32 } else { 43u32 }) { return 47; },
+            Err(e) => if i != 1 || e.offset != 1 { return 48; },
+        }
+        i += 1;
+    }
+    match lines.next_line().await { Ok(core::Option::None) => 0, _ => 49 }
 }

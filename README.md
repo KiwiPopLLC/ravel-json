@@ -260,3 +260,9 @@ The [Rokio adapter tests](tests/rokio.rt) exchange a typed request and a
 numeric response over both a one-byte memory stream and a Linux Unix
 socket pair. They require Rokio with `net::UnixStream`. The client closes
 its write half to delimit the request and reads the response until EOF.
+
+The [async tests](tests/rokio.rt) also feed newline-delimited JSON through
+Rokio's `BufReader::lines` on a Unix socket pair. Each line is decoded
+independently with `from_slice`. The test cancels a partial read, resumes
+the first record, checks a malformed line and reads a final valid record
+without a trailing newline.
