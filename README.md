@@ -322,3 +322,7 @@ Floating-point output uses fixed notation for decimal orders -6 through
 12 for `f32` and -5 through 15 for `f64`. Outside these intervals it uses
 scientific notation. Parsing raw tokens into a document still preserves
 the spelling supplied by the sender, including `-0` and wide integers.
+
+[Enum naming tests](tests/derive.rt) compare all eight Serde naming
+rules, including acronyms and digits, with external, internal and
+adjacent tags. Use a Ravel checkout with enum `rename_all` support.

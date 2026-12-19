@@ -21,6 +21,7 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    let rc = variant_names(); if rc != 0 { return rc; }
     let rc = rename_rules(); if rc != 0 { return rc; }
     let rc = newtypes(); if rc != 0 { return rc; }
     if !checked(b"{\"id\":7}", b"{\"key\":7}") { return 201; }
@@ -430,4 +431,100 @@ fn no_retries(n: &u8) -> bool { *n == 0 }
 
 fn profile<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M]) -> bool {
     encoded::<Profile, N, M>(bytes, expected)
+}
+
+ravel::record! {
+    #[ravel(rename_all = "lowercase")]
+    enum EventStyle0 { HTTP2Ready }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "UPPERCASE")]
+    enum EventStyle1 { HTTP2Ready }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "PascalCase")]
+    enum EventStyle2 { HTTP2Ready }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "camelCase")]
+    enum EventStyle3 { HTTP2Ready }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "snake_case")]
+    enum EventStyle4 { HTTP2Ready }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "SCREAMING_SNAKE_CASE")]
+    enum EventStyle5 { HTTP2Ready }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "kebab-case")]
+    enum EventStyle6 { HTTP2Ready }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "SCREAMING-KEBAB-CASE")]
+    enum EventStyle7 { HTTP2Ready }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "snake_case")]
+    enum NamedAction { SetCount(u8), UserPair(u8, bool), OpenFile { file_id: u8 } }
+}
+
+ravel::record! {
+    #[ravel(tag = "type", rename_all = "kebab-case")]
+    enum Operation { CloseFile, ReadFile { file_id: u8 } }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "camelCase", tag = "kind", content = "value")]
+    enum MessageType { NoOp, SendID(u8), ValuePair(u8, bool), GoHome { is_ready: bool } }
+}
+
+fn variant_names() -> u8 {
+    let json = b"\"http2ready\"";
+    if !encoded::<EventStyle0, 12, 12>(json, json) { return 150; }
+    let json = b"\"HTTP2READY\"";
+    if !encoded::<EventStyle1, 12, 12>(json, json) { return 151; }
+    let json = b"\"HTTP2Ready\"";
+    if !encoded::<EventStyle2, 12, 12>(json, json) { return 152; }
+    let json = b"\"hTTP2Ready\"";
+    if !encoded::<EventStyle3, 12, 12>(json, json) { return 153; }
+    let json = b"\"h_t_t_p2_ready\"";
+    if !encoded::<EventStyle4, 16, 16>(json, json) { return 154; }
+    let json = b"\"H_T_T_P2_READY\"";
+    if !encoded::<EventStyle5, 16, 16>(json, json) { return 155; }
+    let json = b"\"h-t-t-p2-ready\"";
+    if !encoded::<EventStyle6, 16, 16>(json, json) { return 156; }
+    let json = b"\"H-T-T-P2-READY\"";
+    if !encoded::<EventStyle7, 16, 16>(json, json) { return 157; }
+    let json = b"{\"set_count\":2}";
+    if !encoded::<NamedAction, 15, 15>(json, json) { return 158; }
+    let json = b"{\"user_pair\":[3,true]}";
+    if !encoded::<NamedAction, 22, 22>(json, json) { return 159; }
+    let json = b"{\"open_file\":{\"file_id\":7}}";
+    if !encoded::<NamedAction, 27, 27>(json, json) { return 160; }
+    let json = b"{\"type\":\"close-file\"}";
+    if !encoded::<Operation, 21, 21>(json, json) { return 161; }
+    let json = b"{\"type\":\"read-file\",\"file_id\":4}";
+    if !encoded::<Operation, 32, 32>(json, json) { return 162; }
+    let json = b"{\"kind\":\"noOp\"}";
+    if !encoded::<MessageType, 15, 15>(json, json) { return 163; }
+    let json = b"{\"kind\":\"sendID\",\"value\":2}";
+    if !encoded::<MessageType, 27, 27>(json, json) { return 164; }
+    let json = b"{\"kind\":\"valuePair\",\"value\":[7,false]}";
+    if !encoded::<MessageType, 38, 38>(json, json) { return 165; }
+    let json = b"{\"kind\":\"goHome\",\"value\":{\"is_ready\":true}}";
+    if !encoded::<MessageType, 43, 43>(json, json) { return 166; }
+    if !encoded::<NamedAction, 14, 0>(b"{\"SetCount\":2}", b"") { return 170; }
+    if !encoded::<Operation, 20, 0>(b"{\"type\":\"CloseFile\"}", b"") { return 171; }
+    if !encoded::<MessageType, 15, 0>(b"{\"kind\":\"NoOp\"}", b"") { return 172; }
+    0
 }
