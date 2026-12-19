@@ -8,6 +8,8 @@ use ravel_json_rokio::{from_reader, to_writer, to_writer_pretty};
 struct Item { id: u32, ok: bool }
 
 async fn round_trip(file: &mut File) -> u8 {
+    // Exercise several worker transfers in each direction.
+    if let Err(_) = file.set_max_buf_size(3) { return 110; }
     let item = Item { id: 42, ok: true };
     let mut bytes = [0u8; 64];
     let mut doc = Document::<16, 64>::new();
@@ -38,8 +40,21 @@ async fn run() -> u8 {
     let name = b".ravel-json-test.tmp";
     let mut file = match File::create_new(name).await { Ok(f) => f, _ => return 1 };
     let code = round_trip(&mut file).await;
+    let denied = failed_chunk(name).await;
     if let Err(_) = rokio::fs::remove_file(name).await { return 17; }
-    code
+    if code != 0 { return code; }
+    denied
+}
+
+async fn failed_chunk<const N: usize>(path: &[u8; N]) -> u8 {
+    let mut ro = match File::open(path).await { Ok(f) => f, _ => return 111 };
+    if let Err(_) = ro.set_max_buf_size(3) { return 112; }
+    let mut bytes = [0u8; 64];
+    let item = Item { id: 42, ok: true };
+    // The first chunk was accepted. The next poll observes EBADF.
+    match to_writer(&mut ro, &item, &mut bytes).await {
+        Err(Error { kind: Kind::Io(-9), offset: 3 }) => 0, _ => 113,
+    }
 }
 
 fn main() -> u8 { match rokio::block_on(run()) { Ok(n) => n, _ => 99 } }

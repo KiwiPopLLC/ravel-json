@@ -341,3 +341,10 @@ integer array as raw bytes. Both serialize as an array, matching
 escaped NUL, multibyte text, 255, invalid numbers and capacity errors.
 The document parser still validates UTF-8 and surrogate pairs before
 deserialization, including when the target is binary.
+
+The Rokio adapter's `to_writer` and `to_writer_pretty` return once the
+writer accepts the encoded bytes. Await `AsyncWriteExt::flush` separately
+to check for errors from the final file transfer. For earlier failures,
+the JSON I/O error offset counts bytes accepted by the writer. The
+[adapter tests](tests/rokio.rt) exercise three-byte file transfers and a
+deferred write error using Rokio's `File::set_max_buf_size`.
