@@ -33,6 +33,7 @@ fn streams<const N: usize>(input: &[u8; N]) -> u8 {
 }
 
 pub fn run() -> u8 {
+    let aliases = options(); if aliases != 0 { return aliases; }
     let mixed = mixed_fields(); if mixed != 0 { return mixed; }
     let code = collection(); if code != 0 { return code; }
     let mut doc = Document::<32, 128>::new();
@@ -93,4 +94,60 @@ fn mixed_fields() -> u8 {
         match ravel_json::from_str_borrowed(input, 21, &mut doc) { Ok(v) => v, _ => return 220 };
     if !data.input.equals(b"ok", 2) || data.index.0.n != 7 { return 221; }
     match data.data.borrowed_element::<bool>(0) { Ok(true) => 0, _ => 222 }
+}
+
+ravel::borrowed_record! {
+    #[ravel(rename_all = "camelCase", deny_unknown_fields)]
+    struct Profile<S> {
+        #[ravel(alias = "name", alias = "display")]
+        display_name: S,
+        #[ravel(skip = 4u8)]
+        local: u8,
+        #[ravel(rename = "tag", alias = "label")]
+        note: Optional<S>,
+        #[ravel(default = 7u8)]
+        visit_count: u8,
+    }
+}
+
+fn profile<'a, const N: usize>(input: &[u8; N], doc: &'a mut Document<32, 128>)
+    -> Result<Profile<BorrowedStr<'a, 128>>, ravel_json::Error> {
+    from_slice_borrowed(input, N, doc)
+}
+
+fn rejected<const N: usize>(input: &[u8; N]) -> bool {
+    let mut doc = Document::<32, 128>::new();
+    match profile(input, &mut doc) { Err(e) => e.is_data(), _ => false }
+}
+
+fn options() -> u8 {
+    let mut doc = Document::<32, 128>::new();
+    {
+        let item = match profile(b"{\"display\":\"Ada\",\"label\":\"A\"}", &mut doc) {
+            Ok(v) => v, _ => return 221,
+        };
+        if item.local != 4 || item.visit_count != 7 || !item.display_name.equals(b"Ada", 3) { return 222; }
+        let mut out = [0u8; 128];
+        let n = match to_writer(&item, &mut out) { Ok(n) => n, _ => return 223 };
+        let expected = b"{\"displayName\":\"Ada\",\"tag\":\"A\",\"visitCount\":7}";
+        let mut i = 0usize;
+        while i < n {
+            if i >= 46 || expected[i] != out[i] { return 224; }
+            i += 1;
+        }
+        if n != 46 { return 225; }
+    }
+    {
+        let item = match profile(b"[\"Bob\",null]", &mut doc) { Ok(v) => v, _ => return 226 };
+        if item.visit_count != 7 || item.local != 4 { return 227; }
+        if let Optional::Some(_) = item.note { return 228; }
+    }
+    if !rejected(b"[\"Bob\"]") || !rejected(b"[\"Bob\",null,2,3]") { return 229; }
+    if !rejected(b"{\"displayName\":\"a\",\"name\":\"b\"}") { return 230; }
+    if !rejected(b"{\"displayName\":\"a\",\"local\":1}") { return 231; }
+    match profile(b"{\"name\":\"a\",\"label\":3}", &mut doc) {
+        Err(e) => if !e.is_data() || e.path().len() != 5 || e.path().as_bytes()[0] != 108 { return 232; },
+        _ => return 233,
+    }
+    0
 }

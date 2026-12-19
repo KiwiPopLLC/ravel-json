@@ -42,6 +42,10 @@ the same variant is unsupported.
 Compared 6,720 object and positional inputs for acceptance and serialized
 output. Cases included long strings, escaped Unicode, embedded nulls,
 borrowed byte strings, optional fields and integer range failures.
+Another 5,581 cases matched Serde on renamed fields, aliases, strict
+unknown-field handling, skipped fields, defaults and positional input.
+The compiler rejected four lifetime violations for both a direct view
+and a field decoded through an alias.
 Borrowing starts after parsing into the document. Direct string slices
 of the original encoded JSON are outside this API.
 

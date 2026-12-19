@@ -121,6 +121,11 @@ fn read<'a, const N: usize>(input: &[u8; N], doc: &'a mut Document<16, 256>)
 }
 ```
 
+Use Ravel's `borrowed_record!` for wire names, aliases, explicit defaults,
+skips and `deny_unknown_fields`. A type error on an alias reports the
+input key in its path. Serialization uses the canonical name. See the
+[Profile tests](tests/borrowed.rt) for object and array inputs.
+
 Use `from_value_borrowed` with an already parsed document. For a stream
 use `StreamDeserializer::next_borrowed` or `Deserializer::deserialize_borrowed`.
 Keep separate documents to retain multiple records. The byte view accepts
