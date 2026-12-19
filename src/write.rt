@@ -260,6 +260,9 @@ impl<'a, const M: usize> Serializer<'a, M> {
 }
 
 impl<'a, const M: usize> ravel::Serializer for Serializer<'a, M> {
+    fn serialize_key<K: ravel::Serialize>(&mut self, key: &K) -> Result<(), ravel::Error> {
+        key.serialize(&mut crate::value::Key { out: self })
+    }
     fn serialize_unit(&mut self) -> Result<(), ravel::Error> { self.raw(b"null", 4) }
 
     fn serialize_bool(&mut self, value: bool) -> Result<(), ravel::Error> {

@@ -134,3 +134,5 @@ local fixtures only.
 `StreamDeserializer::byte_offset` points just past the last complete value before intervening whitespace. On incomplete input it points back to the start of that value. Rebuild the stream from that offset when more bytes arrive.
 
 Call `doc.sort_all_objects()` on a complete document before writing it to sort keys throughout the tree. Repeated keys remain in their original relative order. Parsing and writing alone preserve insertion order.
+
+Use `serialize_entry` or `serialize_key` followed by `serialize_value` inside a map. Boolean and finite numeric keys become strings. Null and compound keys are rejected. Direct scalar writes still require string keys.

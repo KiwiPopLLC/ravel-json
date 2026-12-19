@@ -12,6 +12,8 @@ fn same<const N: usize, const M: usize>(output: &[u8; N], n: usize, expected: &[
 }
 
 pub fn test() -> u8 {
+    let result = keys();
+    if result != 0 { return result; }
     let result = sorting();
     if result != 0 { return result; }
     let mut doc = Document::<64, 256>::new();
@@ -152,5 +154,31 @@ fn sorting() -> u8 {
     let written = match to_writer(&root, &mut buf) { Ok(v) => v, _ => return 229 };
     if !same(&buf, written, b"{\"\":[],\"a\":null,\"ab\":{},\"z\":[{\"a\":1,\"b\":2},0]}") { return 230; }
     match pointer(&root, b"/z/0/b", 6) { Ok(v) => if !v.equals(b"2", 1) { return 231; }, _ => return 232 }
+    0
+}
+
+#[derive(Drop)]
+struct Entries {}
+impl ravel::Serialize for Entries {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), ravel::Error> {
+        if let Err(e) = s.serialize_map() { return Err(e); }
+        if let Err(e) = s.serialize_entry(&-3i32, &false) { return Err(e); }
+        if let Err(e) = s.serialize_entry(&true, &5u32) { return Err(e); }
+        s.end()
+    }
+}
+
+fn keys() -> u8 {
+    let mut buf = [0u8; 64];
+    let n = match to_writer(&Entries {}, &mut buf) { Ok(n) => n, _ => return 235 };
+    if !same(&buf, n, b"{\"-3\":false,\"true\":5}") { return 236; }
+    let mut doc = Document::<8, 32>::new();
+    if let Err(_) = ravel_json::to_value(&Entries {}, &mut doc) { return 237; }
+    let root = match doc.root() { Ok(v) => v, _ => return 238 };
+    match root.field::<4, u32>(b"true") { Ok(5) => {}, _ => return 239 }
+    let mut writer = ravel_json::Serializer::new(&mut buf);
+    if let Err(_) = writer.serialize_map() { return 240; }
+    if let Ok(_) = writer.serialize_key(&[1i32, 2]) { return 241; }
+    if let Ok(_) = writer.serialize_key(&()) { return 242; }
     0
 }
