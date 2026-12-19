@@ -178,3 +178,36 @@ For compiled examples see [the map tests](tests/map.rt).
 advancing its cursor. `into_values()` owns a snapshot of the copyable map
 and returns values by value. All three support `next()`, `next_back()`
 and `len()` on the remaining range, in insertion order.
+
+### Optional async I/O with Rokio
+
+The [crates-rokio](crates-rokio) manifest adds the separate
+`ravel_json_rokio` adapter to the existing codec. It requires sibling
+Ravel and Rokio checkouts, including Rokio's `fs` module for the test.
+Use `manifest=crates-rokio` in the build instructions. The test uses
+exclusive creation in a writable current directory and removes its fixture.
+
+```rattle
+use ravel_json::{Document, Error};
+use ravel_json_rokio::{from_reader, to_writer};
+
+async fn transfer(input: &mut rokio::fs::File, output: &mut rokio::fs::File)
+    -> Result<(), Error> {
+    let mut bytes = [0u8; 128];
+    let mut doc = Document::<16, 64>::new();
+    let value: u32 = match from_reader(input, &mut bytes, &mut doc).await {
+        Ok(n) => n, Err(e) => return Err(e),
+    };
+    to_writer(output, &value, &mut bytes).await
+}
+```
+
+`from_reader` reads one document through EOF from an `AsyncRead`.
+Use a bounded reader for a stream that stays open. A full input buffer
+requires a one-byte probe to distinguish EOF from overflow. If the probe
+reads a byte, the adapter consumes it and returns `Kind::Capacity`.
+`to_writer` and `to_writer_pretty` serialize into the supplied buffer before
+writing to an `AsyncWrite`. Encoding failures leave the writer untouched.
+The adapter retries interruptions, handles short transfers and returns
+`Kind::Io` with the signed error and byte offset. Flush buffered writers
+separately. Cancellation can leave a partially transferred document.

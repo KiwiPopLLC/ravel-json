@@ -1,0 +1,98 @@
+use rokio::fs::File;
+use rokio::io::{AsyncSeekExt, AsyncWrite, AsyncRead};
+use ravel::{Serialize, Deserialize};
+use ravel_json::{Document, Error, Kind};
+use ravel_json_rokio::{from_reader, to_writer, to_writer_pretty};
+
+#[derive(Serialize, Deserialize, Drop)]
+struct Item { id: u32, ok: bool }
+
+async fn round_trip(file: &mut File) -> u8 {
+    let item = Item { id: 42, ok: true };
+    let mut bytes = [0u8; 64];
+    let mut doc = Document::<16, 64>::new();
+    if let Err(_) = to_writer(file, &item, &mut bytes).await { return 2; }
+    if let Err(_) = file.rewind().await { return 3; }
+    let mut exact = [0u8; 19];
+    let result: Result<Item, Error> = from_reader(file, &mut exact, &mut doc).await;
+    match result { Ok(v) => if v.id != 42 || !v.ok { return 4; }, _ => return 5 }
+    if let Err(_) = file.rewind().await { return 6; }
+    if let Err(_) = to_writer_pretty(file, &item, &mut bytes).await { return 7; }
+    if let Err(_) = file.rewind().await { return 8; }
+    let result: Result<Item, Error> = from_reader(file, &mut exact, &mut doc).await;
+    match result { Err(Error { kind: Kind::Capacity, offset: 19 }) => {}, _ => return 9 }
+    if let Err(_) = file.rewind().await { return 10; }
+    let result: Result<Item, Error> = from_reader(file, &mut bytes, &mut doc).await;
+    match result { Ok(v) => if v.id != 42 || !v.ok { return 11; }, _ => return 12 }
+    if let Err(_) = file.set_len(1).await { return 13; }
+    if let Err(_) = file.rewind().await { return 14; }
+    let result: Result<Item, Error> = from_reader(file, &mut bytes, &mut doc).await;
+    match result { Err(e) => if !e.is_eof() { return 15; }, _ => return 16 }
+    0
+}
+
+async fn run() -> u8 {
+    let rc = partial().await;
+    if rc != 0 { return rc; }
+    let name = b".ravel-json-test.tmp";
+    let mut file = match File::create_new(name).await { Ok(f) => f, _ => return 1 };
+    let code = round_trip(&mut file).await;
+    if let Err(_) = rokio::fs::remove_file(name).await { return 17; }
+    code
+}
+
+fn main() -> u8 { match rokio::block_on(run()) { Ok(n) => n, _ => 99 } }
+
+#[derive(Drop)]
+struct Short { at: usize, interrupt: bool, fail: bool }
+
+impl AsyncWrite for Short {
+    fn poll_write<const N: usize>(&mut self, _cx: &mut Context<'_>, bytes: &[u8; N],
+        offset: usize, len: usize) -> Poll<Result<usize, isize>> {
+        if self.interrupt { self.interrupt = false; return Poll::Ready(Err(-4)); }
+        if offset != self.at || offset >= N || offset >= 5 || len != 5 - offset {
+            return Poll::Ready(Err(-22));
+        }
+        if self.at == 3 && self.fail { return Poll::Ready(Err(-28)); }
+        if bytes[offset] != b"12345"[offset] { return Poll::Ready(Err(-22)); }
+        self.at += 1;
+        Poll::Ready(Ok(1))
+    }
+}
+
+impl AsyncRead for Short {
+    fn poll_read<const N: usize>(&mut self, _cx: &mut Context<'_>, bytes: &mut [u8; N])
+        -> Poll<Result<usize, isize>> {
+        if self.interrupt { self.interrupt = false; return Poll::Ready(Err(-4)); }
+        if N == 0 || self.at == 5 { return Poll::Ready(Ok(0)); }
+        if self.at == 3 && self.fail { return Poll::Ready(Err(-5)); }
+        bytes[0] = b"12345"[self.at];
+        self.at += 1;
+        Poll::Ready(Ok(1))
+    }
+}
+
+async fn partial() -> u8 {
+    let mut io = Short { at: 0, interrupt: true, fail: true };
+    let mut bytes = [0u8; 5];
+    let mut small = [0u8; 2];
+    let mut doc = Document::<4, 8>::new();
+    match to_writer(&mut io, &12345u32, &mut small).await {
+        Err(Error { kind: Kind::Capacity, .. }) => {}, _ => return 18,
+    }
+    if io.at != 0 || !io.interrupt { return 19; }
+    match to_writer(&mut io, &12345u32, &mut bytes).await {
+        Err(Error { kind: Kind::Io(-28), offset: 3 }) => {}, _ => return 20,
+    }
+    io.at = 0;
+    io.interrupt = true;
+    let result: Result<u32, Error> = from_reader(&mut io, &mut bytes, &mut doc).await;
+    match result { Err(Error { kind: Kind::Io(-5), offset: 3 }) => {}, _ => return 21 }
+    io.at = 0;
+    io.fail = false;
+    if let Err(_) = to_writer(&mut io, &12345u32, &mut bytes).await { return 22; }
+    if io.at != 5 { return 23; }
+    io.at = 0;
+    let result: Result<u32, Error> = from_reader(&mut io, &mut bytes, &mut doc).await;
+    match result { Ok(12345) => 0, _ => 24 }
+}
