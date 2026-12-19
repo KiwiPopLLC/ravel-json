@@ -266,3 +266,8 @@ Rokio's `BufReader::lines` on a Unix socket pair. Each line is decoded
 independently with `from_slice`. The test cancels a partial read, resumes
 the first record, checks a malformed line and reads a final valid record
 without a trailing newline.
+
+The [record tests](tests/derive.rt) exercise Ravel's `skip_serializing`,
+`skip_deserializing` and `skip_serializing_if` with renamed fields, aliases,
+default values and positional arrays. Skipping an entry during output
+omits its key entirely.

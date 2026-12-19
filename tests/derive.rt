@@ -21,6 +21,10 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    if !directional(b"{\"input\":42,\"out\":\"ignored\",\"count\":3}", b"{\"out\":5,\"n\":3}", 42) { return 171; }
+    if !directional(b"{\"input\":42}", b"{\"out\":5}", 42) { return 172; }
+    if !directional(b"[1,2]", b"{\"out\":5,\"n\":2}", 1) { return 173; }
+    if directional(b"{}", b"{\"out\":5}", 0) { return 174; }
     let flat = flattened();
     if flat != 0 { return flat; }
     let rc = positional();
@@ -162,4 +166,28 @@ fn flattened() -> u8 {
         Err(Error { kind: Kind::Schema(ravel::Error::Capacity), .. }) => {}, _ => return 170,
     }
     0
+}
+
+fn zero(n: &u32) -> bool { *n == 0 }
+
+ravel::record! {
+    struct Directional {
+        #[ravel(skip_serializing)]
+        input: u32,
+        #[ravel(skip_deserializing = 5, rename = "out")]
+        output: u32,
+        #[ravel(skip_serializing_if = zero, rename = "n", alias = "count", default = 0)]
+        number: u32,
+    }
+}
+
+fn directional<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M], input: u32) -> bool {
+    let mut doc = Document::<16, 64>::new();
+    let value: Directional = match from_slice(bytes, N, &mut doc) { Ok(v) => v, _ => return false };
+    if value.input != input || value.output != 5 { return false; }
+    let mut out = [0u8; 64];
+    match to_writer(&value, &mut out) { Ok(n) => if n != M { return false; }, _ => return false }
+    let mut i = 0usize;
+    while i < M { if out[i] != expected[i] { return false; } i += 1; }
+    true
 }
