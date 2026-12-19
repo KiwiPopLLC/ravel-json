@@ -24,11 +24,11 @@ pub fn from_reader<T: Deserialize, R: Read, const N: usize, const E: usize, cons
         let count = match reader.read(&mut chunk, limit) {
             Ok(count) => count,
             Err(-4) => continue,
-            Err(code) => return Err(Error { offset: n, kind: Kind::Io(code) }),
+            Err(code) => return Err(Error::new(n, Kind::Io(code))),
         };
-        if count > limit { return Err(Error { offset: n, kind: Kind::Io(-22) }); }
+        if count > limit { return Err(Error::new(n, Kind::Io(-22))); }
         if count == 0 { break; }
-        if n == N { return Err(Error { offset: n, kind: Kind::Capacity }); }
+        if n == N { return Err(Error::new(n, Kind::Capacity)); }
         let mut i = 0usize;
         while i < count { bytes[n] = chunk[i]; n += 1; i += 1; }
     }
@@ -49,10 +49,10 @@ impl<const N: usize> Buffer<N> {
             let left = self.len - sent;
             match writer.write(&self.bytes, sent, left) {
                 Err(-4) => continue,
-                Err(code) => return Err(Error { offset: sent, kind: Kind::Io(code) }),
-                Ok(0) => return Err(Error { offset: sent, kind: Kind::Io(-32) }),
+                Err(code) => return Err(Error::new(sent, Kind::Io(code))),
+                Ok(0) => return Err(Error::new(sent, Kind::Io(-32))),
                 Ok(n) => {
-                    if n > left { return Err(Error { offset: sent, kind: Kind::Io(-22) }); }
+                    if n > left { return Err(Error::new(sent, Kind::Io(-22))); }
                     sent += n;
                 }
             }

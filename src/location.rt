@@ -1,4 +1,4 @@
-//! Locations are computed on demand so successful reads need no line table.
+//! Scan only when reporting an error. Successful reads need no line table.
 use crate::{Error, Kind};
 
 #[derive(Drop)]
@@ -7,6 +7,43 @@ pub enum Category { Io, Eof, Syntax, Data, Capacity }
 pub struct Location { pub line: usize, pub column: usize }
 
 impl Error {
+    /// For errors without an input position, such as writer failures.
+    pub fn new(offset: usize, kind: Kind) -> Self {
+        let reason = match &kind {
+            Kind::UnexpectedEnd => Reason::EofValue,
+            Kind::Number => Reason::Number,
+            Kind::InvalidUtf8 => Reason::Unicode,
+            Kind::Escape => Reason::Escape,
+            Kind::Io(_) => Reason::Io,
+            Kind::Capacity => Reason::Capacity,
+            Kind::Schema(_) => Reason::Data,
+            Kind::Syntax => Reason::Value,
+        };
+        Error { offset, kind, line: 0, column: 0, reason }
+    }
+
+    /// One-based input line. Zero means no source position was available.
+    pub fn line(&self) -> usize { self.line }
+
+    /// Bytes through the offending token, or zero immediately after LF.
+    pub fn column(&self) -> usize { self.column }
+
+    pub(crate) fn positioned<const N: usize>(mut self, input: &[u8; N], consumed: usize) -> Self {
+        if consumed > N || self.line != 0 { return self; }
+        self.line = 1;
+        let mut i = 0usize;
+        while i < consumed {
+            if input[i] == 10 {
+                self.line += 1;
+                self.column = 0;
+            } else {
+                self.column += 1;
+            }
+            i += 1;
+        }
+        self
+    }
+
     pub fn classify(&self) -> Category {
         match self.kind {
             Kind::Io(_) => Category::Io,
@@ -19,8 +56,8 @@ impl Error {
 
     /// One-based line and byte column at the original offset, including EOF.
     pub fn location<const N: usize>(&self, input: &[u8; N], len: usize) -> Result<Location, Error> {
-        if len > N { return Err(Error { offset: N, kind: Kind::Capacity }); }
-        if self.offset > len { return Err(Error { offset: len, kind: Kind::Capacity }); }
+        if len > N { return Err(Error::new(N, Kind::Capacity)); }
+        if self.offset > len { return Err(Error::new(len, Kind::Capacity)); }
         let mut line = 1usize;
         let mut column = 1usize;
         let mut i = 0usize;
@@ -34,5 +71,60 @@ impl Error {
             i += 1;
         }
         Ok(Location { line, column })
+    }
+}
+
+/// Fixed ASCII diagnostics. No input bytes are copied into the message.
+#[derive(Drop)]
+pub struct Message { pub bytes: [u8; 64], pub len: usize }
+
+impl Message {
+    fn new<const N: usize>(src: &[u8; N]) -> Self {
+        let mut out = Message { bytes: [0u8; 64], len: 0 };
+        while out.len < N && out.len < 64 {
+            out.bytes[out.len] = src[out.len];
+            out.len += 1;
+        }
+        out
+    }
+}
+
+#[derive(Drop)]
+pub(crate) enum Reason {
+    EofList, EofObject, EofString, EofValue, Colon, ListEnd, ObjectEnd,
+    Ident, Value, Escape, Number, Unicode, Control, Key, Surrogate,
+    Comma, Trailing, Hex, Data, Io, Capacity,
+}
+
+impl Error {
+    pub(crate) fn reason(mut self, reason: Reason) -> Self {
+        self.reason = reason;
+        self
+    }
+
+    pub fn message(&self) -> Message {
+        match self.reason {
+            Reason::EofList => Message::new(b"EOF while parsing a list"),
+            Reason::EofObject => Message::new(b"EOF while parsing an object"),
+            Reason::EofString => Message::new(b"EOF while parsing a string"),
+            Reason::EofValue => Message::new(b"EOF while parsing a value"),
+            Reason::Colon => Message::new(b"expected `:`"),
+            Reason::ListEnd => Message::new(b"expected `,` or `]`"),
+            Reason::ObjectEnd => Message::new(b"expected `,` or `}`"),
+            Reason::Ident => Message::new(b"expected ident"),
+            Reason::Value => Message::new(b"expected value"),
+            Reason::Escape => Message::new(b"invalid escape"),
+            Reason::Number => Message::new(b"invalid number"),
+            Reason::Unicode => Message::new(b"invalid unicode code point"),
+            Reason::Control => Message::new(b"control character (\\u0000-\\u001F) found while parsing a string"),
+            Reason::Key => Message::new(b"key must be a string"),
+            Reason::Surrogate => Message::new(b"lone leading surrogate in hex escape"),
+            Reason::Comma => Message::new(b"trailing comma"),
+            Reason::Trailing => Message::new(b"trailing characters"),
+            Reason::Hex => Message::new(b"unexpected end of hex escape"),
+            Reason::Data => Message::new(b"invalid data"),
+            Reason::Io => Message::new(b"I/O error"),
+            Reason::Capacity => Message::new(b"capacity exceeded"),
+        }
     }
 }

@@ -1,3 +1,4 @@
+mod diagnostics;
 mod map;
 mod numbers;
 mod buffers;
@@ -31,7 +32,7 @@ fn truncations(bytes: &[u8; 256], len: usize) -> bool {
     let mut i = 0usize;
     while i < len {
         match parse(bytes, i) {
-            Err(Error { offset, kind: Kind::UnexpectedEnd }) => {
+            Err(Error { offset, kind: Kind::UnexpectedEnd, .. }) => {
                 if offset != i { return false; }
             }
             _ => return false,
@@ -80,6 +81,7 @@ fn round_trip() -> u8 {
 }
 
 fn main() -> u8 {
+    let diagnostics = diagnostics::run(); if diagnostics != 0 { return diagnostics; }
     let code = map::test();
     if code != 0 { return code; }
     let code = numbers::run();
@@ -109,7 +111,7 @@ fn main() -> u8 {
         Err(_) => return 36,
     }
     match quote(b"hello", 5, &mut out) {
-        Err(Error { offset: 6, kind: Kind::Capacity }) => {},
+        Err(Error { offset: 6, kind: Kind::Capacity, .. }) => {},
         _ => return 37,
     }
     if let Ok(_) = quote(b"hi", 3, &mut out) { return 38; }

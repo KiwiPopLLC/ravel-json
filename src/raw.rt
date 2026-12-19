@@ -34,7 +34,7 @@ impl<'a, const N: usize> RawValue<'a, N> {
     pub fn len(&self) -> usize { self.end - self.start }
 
     pub fn copy_to<const M: usize>(&self, output: &mut [u8; M]) -> Result<usize, Error> {
-        if self.len() > M { return Err(Error { offset: M, kind: Kind::Capacity }); }
+        if self.len() > M { return Err(Error::new(M, Kind::Capacity)); }
         let mut i = 0usize;
         while i < self.len() {
             output[i] = self.input[self.start + i];

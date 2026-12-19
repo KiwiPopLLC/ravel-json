@@ -55,7 +55,7 @@ pub fn test() -> u8 {
     match typed { Ok((18446744073709551615, Optional::None)) => {}, _ => return 66 }
     let mut tiny = [0u8; 4];
     match ravel_json::to_string(&false, &mut tiny) {
-        Err(Error { kind: Kind::Capacity, offset: 4 }) => {}, _ => return 67,
+        Err(Error { kind: Kind::Capacity, offset: 4, .. }) => {}, _ => return 67,
     }
     let mut writer = ravel_json::Serializer::new(&mut buf);
     if let Err(_) = writer.serialize_map() { return 68; }
@@ -119,7 +119,7 @@ fn errors() -> u8 {
     buf[64] = b']';
     buf[65] = b']';
     match parse_value(&buf, 66, &mut doc) {
-        Err(Error { kind: Kind::Capacity, offset: 64 }) => {}, _ => return 88,
+        Err(Error { kind: Kind::Capacity, offset: 64, .. }) => {}, _ => return 88,
     }
     if doc.complete() { return 89; }
 

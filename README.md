@@ -31,7 +31,7 @@ into a Ravel `Text`, including exponent case and signs. Read or write typed `i12
 
 - `Document<E, B>` owns a tree. Allow one event per scalar or key and two per container, plus `B` bytes total for decoded strings, keys and number tokens. Parsing and serialization use iterative traversal. The parser needs an additional `E` flags and `B` scratch bytes. Size the arrays for the stack.
 - `Value` is a borrowed view into a complete document. Use `get`, `get_index`, `children` or `pointer` to navigate. Pointers use slash-separated UTF-8 tokens, `~0` for tilde, `~1` for slash, and canonical decimal array indices. An empty pointer selects the root. Duplicate keys are preserved in order. Named lookup rejects ambiguous keys.
-- `StreamDeserializer::new(input, len)` validates UTF-8 for a complete buffer. Each `next(&mut doc)` reads one value, including adjacent objects, arrays and strings, returning `Ok(false)` at EOF. `byte_offset()` includes consumed whitespace. Use `next_as` for typed reads and `next_raw` for a borrowed fragment. After a typed mismatch you can continue from the next value. A syntax or capacity error stops the cursor.
+- `StreamDeserializer::new(input, len)` checks the buffer length. The parser validates UTF-8 when it reaches the end of each string, so valid earlier values remain readable even if a later string contains invalid bytes. Each `next(&mut doc)` reads one value, including adjacent objects, arrays and strings, returning `Ok(false)` at EOF. `byte_offset()` includes consumed whitespace. Use `next_as` for typed reads and `next_raw` for a borrowed fragment. After a typed mismatch you can continue from the next value. A syntax or capacity error stops the cursor.
 
 ## Build and edit
 
@@ -163,6 +163,23 @@ counts bytes already transferred. See the [buffer tests](tests/buffers.rt).
 ## Errors
 
 `Error` carries a `Kind` and a zero-based byte `offset` into the input, pointer or output. A truncated token points to EOF. A typed conversion error after parsing points to the end of the input. `Kind::Schema` preserves Ravel’s typed cause. An output capacity error points to the first byte that did not fit. Use `classify()` for the category or `location(input, len)` for one-based lines and byte columns. For typed stream reads a schema error points to the next cursor position.
+
+Use `error.line()`, `error.column()` and `error.message()` when the input
+is no longer available. The document parser saves positions only on failure.
+Line numbers start at one. Columns count bytes through the offending token.
+EOF in empty input is line 1 column 0, and EOF after a newline is column 0
+on the next line. For a typed mismatch the saved position is the end of
+the parsed value before trailing whitespace. The message has a fixed
+64-byte buffer and a public `len`. It excludes the position and input
+contents. Schema failures retain the detailed cause in `Kind::Schema`.
+
+The original `location(input, len)` still reports the one-based position of
+the raw offset. For example, a malformed four-digit Unicode escape can
+point to the first invalid digit there, while `column()` reports the
+end of the four digits. Errors without source positions return zero for
+both accessors. Construct these with `Error::new(offset, kind)`. When
+matching `Error { offset, kind, .. }`, include the rest pattern because
+the diagnostic fields are private.
 
 Use `as_array()` to iterate elements and `as_object()` to iterate key/value
 pairs in source order. `as_null()` checks for null. `is_f64()` recognizes

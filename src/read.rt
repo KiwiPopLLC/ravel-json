@@ -1,5 +1,6 @@
 //! Iterative parsing for typed records and dynamic trees. Nesting never
 //! consumes the machine stack. All offsets refer to the original input.
+use crate::location::Reason;
 use crate::{Error, Kind};
 use ravel::{List, Object, Text, Token, Value};
 
@@ -31,7 +32,7 @@ fn append<const B: usize>(buf: &mut [u8; B], len: usize, scalar: u32, at: usize)
         else if scalar <= 2047 { 2usize }
         else if scalar <= 65535 { 3usize }
         else { 4usize };
-    if width > B - len { return Err(Error { offset: at, kind: Kind::Capacity }); }
+    if width > B - len { return Err(Error::new(at, Kind::Capacity)); }
     if width == 1 {
         buf[len] = scalar as u8;
     } else {
@@ -51,10 +52,15 @@ fn append<const B: usize>(buf: &mut [u8; B], len: usize, scalar: u32, at: usize)
 impl<'a, const N: usize> Reader<'a, N> {
     fn error(&self, kind: Kind) -> Error {
         if self.pos == self.len {
-            Error { offset: self.pos, kind: Kind::UnexpectedEnd }
+            Error::new(self.pos, Kind::UnexpectedEnd).positioned(self.input, self.len)
         } else {
-            Error { offset: self.pos, kind }
+            Error::new(self.pos, kind).positioned(self.input, self.pos + 1)
         }
+    }
+
+    fn syntax(&self, invalid: Reason, eof: Reason) -> Error {
+        let reason = if self.pos == self.len { eof } else { invalid };
+        self.error(Kind::Syntax).reason(reason)
     }
 
     // NUL is never a valid unescaped token. Check pos for EOF diagnostics.
@@ -81,9 +87,17 @@ impl<'a, const N: usize> Reader<'a, N> {
     fn code_unit(&mut self) -> Result<u32, Error> {
         let mut value = 0u32;
         let mut i = 0usize;
+        let start = self.pos;
         while i < 4 {
             let d = hex(self.peek());
-            if d == 16 { return Err(self.error(Kind::Escape)); }
+            if d == 16 {
+                // Slice decoding consumes the whole escape before reporting
+                // invalid hex. Keep the first bad byte as the raw offset.
+                if self.len - start < 4 {
+                    return Err(Error::new(self.len, Kind::UnexpectedEnd).reason(Reason::EofString).positioned(self.input, self.len));
+                }
+                return Err(Error::new(self.pos, Kind::Escape).positioned(self.input, start + 4));
+            }
             value = value * 16 + d;
             self.pos += 1;
             i += 1;
@@ -95,12 +109,15 @@ impl<'a, const N: usize> Reader<'a, N> {
         let start = self.pos;
         let high = match self.code_unit() { Ok(v) => v, Err(e) => return Err(e) };
         if high < 0xd800 || high > 0xdfff { return Ok(high); }
-        if high >= 0xdc00 { return Err(Error { offset: start, kind: Kind::Escape }); }
-        if !self.eat(b'\\') || !self.eat(b'u') { return Err(self.error(Kind::Escape)); }
+        if high >= 0xdc00 { return Err(Error::new(start, Kind::Escape).reason(Reason::Surrogate).positioned(self.input, self.pos)); }
+        if !self.eat(b'\\') || !self.eat(b'u') {
+            let reason = if self.pos == self.len { Reason::EofString } else { Reason::Hex };
+            return Err(self.error(Kind::Escape).reason(reason));
+        }
         let second = self.pos;
         let low = match self.code_unit() { Ok(v) => v, Err(e) => return Err(e) };
         if low < 0xdc00 || low > 0xdfff {
-            return Err(Error { offset: second, kind: Kind::Escape });
+            return Err(Error::new(second, Kind::Escape).reason(Reason::Surrogate).positioned(self.input, self.pos));
         }
         Ok(0x10000 + (high - 0xd800) * 1024 + (low - 0xdc00))
     }
@@ -115,7 +132,10 @@ impl<'a, const N: usize> Reader<'a, N> {
             b'n' => 10,
             b'r' => 13,
             b't' => 9,
-            _ => return Err(self.error(Kind::Escape)),
+            _ => {
+                if self.pos == self.len { return Err(self.error(Kind::Escape).reason(Reason::EofString)); }
+                return Err(self.error(Kind::Escape));
+            }
         };
         self.pos += 1;
         Ok(scalar)
@@ -133,12 +153,29 @@ impl<'a, const N: usize> Reader<'a, N> {
                 };
             } else {
                 let b = self.peek();
-                if b < 32 { return Err(self.error(Kind::Syntax)); }
+                if b < 32 { return Err(self.syntax(Reason::Control, Reason::EofString)); }
                 if len == B { return Err(self.error(Kind::Capacity)); }
                 bytes[len] = b;
                 len += 1;
                 self.pos += 1;
             }
+        }
+        let invalid = ravel::utf8_error(bytes, len);
+        if invalid < len {
+            // Ravel identifies a bad continuation byte. Serde reports the
+            // start of the first invalid scalar in the decoded string.
+            let mut lead = 0usize;
+            while lead < invalid {
+                let b = bytes[lead];
+                let width = if b < 128 { 1usize } else if b < 224 { 2usize }
+                    else if b < 240 { 3usize } else { 4usize };
+                if width > invalid - lead { break; }
+                lead += width;
+            }
+            // Escapes may have changed the string length. Preserve the
+            // original raw offset independently of the diagnostic column.
+            let at = ravel::utf8_error(self.input, self.pos);
+            return Err(Error::new(at, Kind::InvalidUtf8).positioned(self.input, self.pos - (len - lead)));
         }
         Ok(len)
     }
@@ -148,7 +185,7 @@ impl<'a, const N: usize> Reader<'a, N> {
         let len = match self.string_into(&mut bytes) { Ok(n) => n, Err(e) => return Err(e) };
         match Text::from_bytes(&bytes, len) {
             Ok(t) => Ok(t),
-            Err(e) => Err(Error { offset: self.pos - 1, kind: Kind::Schema(e) }),
+            Err(e) => Err(Error::new(self.pos - 1, Kind::Schema(e))),
         }
     }
 
@@ -202,7 +239,7 @@ impl<'a, const N: usize> Reader<'a, N> {
                 Token::Integer(n)
             };
             if let Err(_) = list.push(token) {
-                return Err(Error { offset: at, kind: Kind::Capacity });
+                return Err(Error::new(at, Kind::Capacity));
             }
         }
     }
@@ -234,7 +271,7 @@ impl<'a, const N: usize> Reader<'a, N> {
             self.space();
             let value = match self.value() { Ok(v) => v, Err(e) => return Err(e) };
             if let Err(e) = object.put(key, value) {
-                return Err(Error { offset: start, kind: Kind::Schema(e) });
+                return Err(Error::new(start, Kind::Schema(e)));
             }
             self.space();
             if self.eat(b'}') { return Ok(object); }
@@ -244,21 +281,30 @@ impl<'a, const N: usize> Reader<'a, N> {
 }
 
 pub fn parse<const N: usize>(input: &[u8; N], len: usize) -> Result<Object, Error> {
-    if len > N { return Err(Error { offset: N, kind: Kind::Capacity }); }
+    if len > N { return Err(Error::new(N, Kind::Capacity)); }
     let at = ravel::utf8_error(input, len);
-    if at != len { return Err(Error { offset: at, kind: Kind::InvalidUtf8 }); }
+    if at != len { return Err(Error::new(at, Kind::InvalidUtf8).positioned(input, at + 1)); }
     let mut reader = Reader { input, len, pos: 0 };
-    let object = match reader.object() { Ok(v) => v, Err(e) => return Err(e) };
+    let object = match reader.object() { Ok(v) => v, Err(e) => return Err(e.positioned(input, reader.pos)) };
     reader.space();
     if reader.pos != len { return Err(reader.error(Kind::Syntax)); }
     Ok(object)
+}
+
+fn value_end<const N: usize>(input: &[u8; N], mut len: usize) -> usize {
+    while len > 0 {
+        let b = input[len - 1];
+        if b != 32 && b != 9 && b != 10 && b != 13 { break; }
+        len -= 1;
+    }
+    len
 }
 
 pub fn decode<T: ravel::Decode, const N: usize>(input: &[u8; N], len: usize) -> Result<T, Error> {
     let object = match parse(input, len) { Ok(obj) => obj, Err(e) => return Err(e) };
     match T::decode(&object) {
         Ok(v) => Ok(v),
-        Err(e) => Err(Error { offset: len, kind: Kind::Schema(e) }),
+        Err(e) => Err(Error::new(len, Kind::Schema(e)).positioned(input, value_end(input, len))),
     }
 }
 
@@ -266,8 +312,8 @@ use ravel::{Document, Serializer, Deserialize};
 
 pub(crate) fn model(error: ravel::Error, offset: usize) -> Error {
     match error {
-        ravel::Error::Capacity => Error { offset, kind: Kind::Capacity },
-        _ => Error { offset, kind: Kind::Schema(error) },
+        ravel::Error::Capacity => Error::new(offset, Kind::Capacity),
+        _ => Error::new(offset, Kind::Schema(error)),
     }
 }
 
@@ -275,7 +321,7 @@ impl<'a, const N: usize> Reader<'a, N> {
     fn literal<const K: usize>(&mut self, expected: &[u8; K]) -> Result<(), Error> {
         let mut i = 0usize;
         while i < K {
-            if !self.eat(expected[i]) { return Err(self.error(Kind::Syntax)); }
+            if !self.eat(expected[i]) { return Err(self.syntax(Reason::Ident, Reason::EofValue)); }
             i += 1;
         }
         Ok(())
@@ -309,7 +355,7 @@ impl<'a, const N: usize> Reader<'a, N> {
                         return Err(self.error(Kind::Number));
                     }
                 };
-                if end - at > B { return Err(Error { offset: at + B, kind: Kind::Capacity }); }
+                if end - at > B { return Err(Error::new(at + B, Kind::Capacity)); }
                 while self.pos < end {
                     buf[self.pos - at] = self.input[self.pos];
                     self.pos += 1;
@@ -339,15 +385,21 @@ impl<'a, const N: usize> Reader<'a, N> {
                     if depth == 0 { return Ok(()); }
                     continue;
                 }
-                if !self.eat(b',') { return Err(self.error(Kind::Syntax)); }
+                if !self.eat(b',') {
+                    if object[depth-1] { return Err(self.syntax(Reason::ObjectEnd, Reason::EofObject)); }
+                    return Err(self.syntax(Reason::ListEnd, Reason::EofList));
+                }
                 self.space();
+                if self.pos == self.len { return Err(self.error(Kind::UnexpectedEnd)); }
+                if self.peek() == end { return Err(self.error(Kind::Syntax).reason(Reason::Comma)); }
             }
             if depth != 0 && object[depth - 1] {
+                if self.peek() != b'"' { return Err(self.syntax(Reason::Key, Reason::EofObject)); }
                 let key_at = self.pos;
                 let len = match self.string_into(&mut buf) { Ok(n) => n, Err(e) => return Err(e) };
                 if let Err(e) = out.serialize_str(&buf, len) { return Err(model(e, key_at)); }
                 self.space();
-                if !self.eat(b':') { return Err(self.error(Kind::Syntax)); }
+                if !self.eat(b':') { return Err(self.syntax(Reason::Colon, Reason::EofObject)); }
                 self.space();
             }
             let at = self.pos;
@@ -361,6 +413,7 @@ impl<'a, const N: usize> Reader<'a, N> {
                 depth += 1;
                 self.space();
                 let end = if map { b'}' } else { b']' };
+                if self.pos == self.len && !map { return Err(self.error(Kind::UnexpectedEnd).reason(Reason::EofList)); }
                 done = self.peek() == end;
             } else {
                 if let Err(e) = self.scalar(&mut buf, out) { return Err(e); }
@@ -382,16 +435,14 @@ pub struct StreamDeserializer<'a, const N: usize> {
 
 impl<'a, const N: usize> StreamDeserializer<'a, N> {
     pub fn new(input: &'a [u8; N], len: usize) -> Result<Self, Error> {
-        if len > N { return Err(Error { offset: N, kind: Kind::Capacity }); }
-        let at = ravel::utf8_error(input, len);
-        if at != len { return Err(Error { offset: at, kind: Kind::InvalidUtf8 }); }
+        if len > N { return Err(Error::new(N, Kind::Capacity)); }
         Ok(StreamDeserializer { reader: Reader { input, len, pos: 0 }, offset: 0, failed: false })
     }
 
     pub fn end(&mut self) -> Result<(), Error> {
         self.reader.space();
         if self.failed || self.reader.pos != self.reader.len {
-            return Err(self.reader.error(Kind::Syntax));
+            return Err(self.reader.error(Kind::Syntax).reason(Reason::Trailing));
         }
         Ok(())
     }
@@ -409,7 +460,7 @@ impl<'a, const N: usize> StreamDeserializer<'a, N> {
         if let Err(e) = self.reader.tree(out) {
             self.failed = true;
             out.clear();
-            return Err(e);
+            return Err(e.positioned(self.reader.input, self.reader.pos));
         }
         let end = self.reader.pos;
         self.offset = end;
@@ -424,7 +475,7 @@ impl<'a, const N: usize> StreamDeserializer<'a, N> {
             }
             self.failed = true;
             out.clear();
-            return Err(self.reader.error(Kind::Syntax));
+            return Err(self.reader.error(Kind::Syntax).reason(Reason::Trailing));
         }
         Ok(true)
     }
@@ -438,7 +489,7 @@ pub fn parse_value<const N: usize, const E: usize, const B: usize>(
     let mut stream = match StreamDeserializer::new(input, len) { Ok(v) => v, Err(e) => return Err(e) };
     match stream.next(output) {
         Err(e) => return Err(e),
-        Ok(false) => return Err(Error { offset: len, kind: Kind::UnexpectedEnd }),
+        Ok(false) => return Err(Error::new(len, Kind::UnexpectedEnd).positioned(input, len)),
         Ok(true) => {}
     }
     if let Err(e) = stream.end() {
@@ -454,7 +505,7 @@ pub fn from_slice<T: Deserialize, const N: usize, const E: usize, const B: usize
     if let Err(e) = parse_value(input, len, scratch) { return Err(e); }
     match ravel::from_value(scratch) {
         Ok(v) => Ok(v),
-        Err(e) => Err(Error { offset: len, kind: Kind::Schema(e) }),
+        Err(e) => Err(Error::new(len, Kind::Schema(e)).positioned(input, value_end(input, len))),
     }
 }
 
@@ -493,7 +544,7 @@ impl<'a, const N: usize> StreamDeserializer<'a, N> {
         match self.next(scratch) {
             Ok(true) => match ravel::from_value(scratch) {
                 Ok(v) => Ok(ravel::Optional::Some(v)),
-                Err(e) => Err(Error { offset: self.reader.pos, kind: Kind::Schema(e) }),
+                Err(e) => Err(Error::new(self.reader.pos, Kind::Schema(e)).positioned(self.reader.input, self.offset)),
             }
             Ok(false) => Ok(ravel::Optional::None),
             Err(e) => Err(e),
@@ -566,7 +617,7 @@ impl<'a, 'b, T, const N: usize, const E: usize, const B: usize> TypedStream<'a, 
                     let offset = self.stream.offset;
                     self.stream.failed = true;
                     self.stream.offset = start;
-                    core::Option::Some(Err(Error { offset, kind: Kind::Schema(e) }))
+                    core::Option::Some(Err(Error::new(offset, Kind::Schema(e)).positioned(self.stream.reader.input, offset)))
                 }
             }
         }

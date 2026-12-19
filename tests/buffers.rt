@@ -106,7 +106,7 @@ pub fn run() -> u8 {
     sink.sent = 0;
     sink.stop = 5;
     match compact.write_to(&mut sink) {
-        Err(Error { offset: 5, kind: Kind::Io(-32) }) => {}, _ => return 208,
+        Err(Error { offset: 5, kind: Kind::Io(-32), .. }) => {}, _ => return 208,
     }
     let small: Result<Buffer<3>, Error> = to_vec(&tuple);
     match small { Err(Error { kind: Kind::Capacity, .. }) => {}, _ => return 209 }
@@ -122,7 +122,7 @@ pub fn run() -> u8 {
     match n { Ok(x) => match x.as_u64() { Ok(42) => {}, _ => return 212 }, _ => return 213 }
     let mut three = Reader { input: b"420", position: 0, interrupt: false, fail: 4 };
     let n: Result<Number, Error> = from_reader(&mut three, &mut exact, &mut doc);
-    match n { Err(Error { offset: 2, kind: Kind::Capacity }) => {}, _ => return 214 }
+    match n { Err(Error { offset: 2, kind: Kind::Capacity, .. }) => {}, _ => return 214 }
     let mut fail = Reader { input: b"42", position: 0, interrupt: false, fail: 1 };
     let n: Result<Number, Error> = from_reader(&mut fail, &mut exact, &mut doc);
     match n {

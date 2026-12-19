@@ -5,16 +5,16 @@ use ravel::Deserializer;
 
 fn index<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> Result<usize, Error> {
     if start == end || (end - start > 1 && bytes[start] == b'0') {
-        return Err(Error { offset: start, kind: Kind::Syntax });
+        return Err(Error::new(start, Kind::Syntax));
     }
     let mut result = 0usize;
     let mut i = start;
     while i < end {
         let b = bytes[i];
-        if b < b'0' || b > b'9' { return Err(Error { offset: i, kind: Kind::Syntax }); }
+        if b < b'0' || b > b'9' { return Err(Error::new(i, Kind::Syntax)); }
         let digit = (b - b'0') as usize;
         if result > (18446744073709551615usize - digit) / 10 {
-            return Err(Error { offset: i, kind: Kind::Number });
+            return Err(Error::new(i, Kind::Number));
         }
         result = result * 10 + digit;
         i += 1;
@@ -34,9 +34,9 @@ pub(crate) struct Path<'a, const N: usize> {
 
 impl<'a, const N: usize> Path<'a, N> {
     pub(crate) fn new(path: &'a [u8; N], len: usize) -> Result<Self, Error> {
-        if len > N { return Err(Error { offset: N, kind: Kind::Capacity }); }
+        if len > N { return Err(Error::new(N, Kind::Capacity)); }
         let at = ravel::utf8_error(path, len);
-        if at != len { return Err(Error { offset: at, kind: Kind::InvalidUtf8 }); }
+        if at != len { return Err(Error::new(at, Kind::InvalidUtf8)); }
         Ok(Path { path, len, pos: 0, start: 0, key: [0u8; N], size: 0 })
     }
 
@@ -44,7 +44,7 @@ impl<'a, const N: usize> Path<'a, N> {
 
     pub(crate) fn advance(&mut self) -> Result<(), Error> {
         if self.done() || self.path[self.pos] != b'/' {
-            return Err(Error { offset: self.pos, kind: Kind::Syntax });
+            return Err(Error::new(self.pos, Kind::Syntax));
         }
         self.pos += 1;
         self.start = self.pos;
@@ -52,11 +52,11 @@ impl<'a, const N: usize> Path<'a, N> {
         while self.pos < self.len && self.path[self.pos] != b'/' {
             if self.path[self.pos] == b'~' {
                 self.pos += 1;
-                if self.done() { return Err(Error { offset: self.pos, kind: Kind::Escape }); }
+                if self.done() { return Err(Error::new(self.pos, Kind::Escape)); }
                 self.key[self.size] = match self.path[self.pos] {
                     b'0' => b'~',
                     b'1' => b'/',
-                    _ => return Err(Error { offset: self.pos, kind: Kind::Escape }),
+                    _ => return Err(Error::new(self.pos, Kind::Escape)),
                 };
             } else {
                 self.key[self.size] = self.path[self.pos];
@@ -85,7 +85,7 @@ pub fn pointer<'a, const E: usize, const B: usize, const N: usize>(
         };
         value = match found {
             Ok(v) => v,
-            Err(e) => return Err(Error { offset: cursor.start, kind: Kind::Schema(e) }),
+            Err(e) => return Err(Error::new(cursor.start, Kind::Schema(e))),
         };
     }
     Ok(value)

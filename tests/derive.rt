@@ -932,7 +932,7 @@ ravel::record! {
 fn blocked<T: Serialize>(value: &T) -> bool {
     let mut b = [99u8; 64];
     match to_writer(value, &mut b) {
-        Err(Error { offset: 0, kind: Kind::Schema(ravel::Error::UnknownVariant) }) => b[0] == 99,
+        Err(Error { offset: 0, kind: Kind::Schema(ravel::Error::UnknownVariant), .. }) => b[0] == 99,
         _ => false,
     }
 }
