@@ -255,3 +255,8 @@ their aliases do not use map capacity. Repeated map keys keep the last
 value in the original position. Named records should have disjoint keys,
 with a single catch-all map last among the flattened fields. A flattened
 record rejects positional arrays. See [the envelope example](tests/derive.rt).
+
+The [Rokio adapter tests](tests/rokio.rt) exchange a typed request and a
+numeric response over both a one-byte memory stream and a Linux Unix
+socket pair. They require Rokio with `net::UnixStream`. The client closes
+its write half to delimit the request and reads the response until EOF.
