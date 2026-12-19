@@ -296,8 +296,10 @@ With `#[ravel(tag = "type", content = "data")]`, an Open variant can
 serialize as `{"type":"Open","data":{"id":9}}`. With just
 `#[ravel(tag = "type")]` it becomes `{"type":"Open","id":9}`.
 Both forms accept a tag after the payload and reject duplicate tags.
-Only unit and named variants support internal tagging. Adjacent tagging
-also accepts newtypes and tuples.
+Internal tagging supports unit variants, named fields and newtypes
+wrapping a record, map, unit or another internally tagged enum. Each
+layer consumes its own tag. Use distinct key names at every layer.
+Adjacent tagging also accepts scalar newtypes and tuples.
 
 Ravel records with `#[ravel(deny_unknown_fields)]` classify unexpected
 object keys as data errors. A single-field `#[ravel(transparent)]`

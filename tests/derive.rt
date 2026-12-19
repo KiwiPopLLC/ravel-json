@@ -21,6 +21,7 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    let rc = newtypes(); if rc != 0 { return rc; }
     if !checked(b"{\"id\":7}", b"{\"key\":7}") { return 201; }
     if !checked(b"[7]", b"{\"key\":7}") { return 202; }
     if !checked(b"{\"id\":7,\"key\":7}", b"") { return 203; }
@@ -313,4 +314,51 @@ ravel::record! {
 
 fn checked<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M]) -> bool {
     encoded::<Checked, N, M>(bytes, expected)
+}
+
+ravel::record! {
+    #[ravel(deny_unknown_fields)]
+    struct StrictUser {
+        #[ravel(alias = "uid")]
+        id: u8,
+        #[ravel(default = false)]
+        active: bool,
+    }
+}
+ravel::record! {
+    #[ravel(tag = "type")]
+    enum Wrapped {
+        End, Open(StrictUser), Numbers(ravel_json::Map<u32, 2>), Bad(u32), Unit(()),
+        More { user: StrictUser }, Nested(Inner),
+    }
+}
+
+fn wrapped<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M]) -> bool {
+    encoded::<Wrapped, N, M>(bytes, expected)
+}
+
+ravel::record! {
+    #[ravel(tag = "op")]
+    enum Inner { Create(StrictUser), Delete { id: u8 } }
+}
+
+fn newtypes() -> u8 {
+    if !wrapped(b"{\"op\":\"Create\",\"type\":\"Nested\",\"id\":1}", b"{\"type\":\"Nested\",\"op\":\"Create\",\"id\":1,\"active\":false}") { return 224; }
+    if !wrapped(b"{\"op\":\"Delete\",\"type\":\"Nested\",\"id\":2}", b"{\"type\":\"Nested\",\"op\":\"Delete\",\"id\":2}") { return 225; }
+    if !wrapped(b"{\"op\":\"Create\",\"type\":\"Nested\",\"id\":1,\"extra\":2}", b"") { return 226; }
+    if !wrapped(b"{\"type\":\"Open\",\"uid\":7}", b"{\"type\":\"Open\",\"id\":7,\"active\":false}") { return 210; }
+    if !wrapped(b"{\"id\":1,\"type\":\"Open\",\"extra\":1}", b"") { return 211; }
+    if !wrapped(b"{\"a\":1,\"type\":\"Numbers\",\"b\":2}", b"{\"type\":\"Numbers\",\"a\":1,\"b\":2}") { return 212; }
+    if !wrapped(b"{\"type\":\"Numbers\"}", b"{\"type\":\"Numbers\"}") { return 213; }
+    if !wrapped(b"{\"type\":\"Bad\",\"n\":7}", b"") { return 214; }
+    if !wrapped(b"{\"type\":\"Unit\"}", b"{\"type\":\"Unit\"}") { return 215; }
+    if !wrapped(b"{\"type\":\"Unit\",\"x\":1}", b"") { return 216; }
+    if !wrapped(b"[\"Open\",4,false]", b"{\"type\":\"Open\",\"id\":4,\"active\":false}") { return 217; }
+    if !wrapped(b"[\"Open\",4]", b"{\"type\":\"Open\",\"id\":4,\"active\":false}") { return 218; }
+    if !wrapped(b"[\"Open\",{\"id\":1}]", b"") { return 219; }
+    if !wrapped(b"[\"Numbers\",1]", b"") { return 220; }
+    if !wrapped(b"[\"Unit\"]", b"") { return 221; }
+    if !wrapped(b"{\"type\":\"Open\",\"id\":1,\"type\":\"Open\"}", b"") { return 222; }
+    if !wrapped(b"{\"type\":\"Numbers\",\"x\":0,\"y\":1,\"z\":2}", b"") { return 223; }
+    0
 }
