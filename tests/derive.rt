@@ -21,6 +21,7 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    let rc = wire_modes(); if rc != 0 { return rc; }
     let rc = variant_defaults(); if rc != 0 { return rc; }
     let rc = enum_fields(); if rc != 0 { return rc; }
     let rc = overrides(); if rc != 0 { return rc; }
@@ -872,5 +873,85 @@ fn variant_defaults() -> u8 {
     if !encoded::<SaveInput, 15, 21>(
         b"{\"pin\":1,\"n\":0}", b"{\"server\":5,\"cost\":5}"
     ) { return 127; }
+    0
+}
+
+ravel::record! {
+    #[ravel(rename_all = "snake_case")]
+    enum WireMode {
+        #[ravel(rename(serialize = "current", deserialize = "legacy"))]
+        #[ravel(alias = "v1")]
+        Update(u8),
+        #[ravel(rename(serialize = "end"))]
+        CloseFile,
+        #[ravel(rename(deserialize = "open"))]
+        OpenFile,
+        #[ravel(skip)]
+        Private,
+        #[ravel(skip_serializing)]
+        Input(u8),
+        #[ravel(skip_deserializing)]
+        Output { id: u8 },
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "type")]
+    enum InternalMode {
+        #[ravel(skip_serializing)]
+        Local { id: u8 },
+        #[ravel(rename(deserialize = "old", serialize = "new"))]
+        Change { id: u8 },
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "type", content = "item")]
+    enum AdjacentMode {
+        #[ravel(alias = "legacy")]
+        #[ravel(skip_deserializing)]
+        Write(u8, bool),
+        #[ravel(skip)]
+        Hidden,
+        Read(u8),
+    }
+}
+
+ravel::record! {
+    #[ravel(untagged)]
+    enum BareMode {
+        #[ravel(skip)]
+        Hidden(u8),
+        #[ravel(skip_deserializing)]
+        Send(u8),
+        Receive(u8),
+    }
+}
+
+fn blocked<T: Serialize>(value: &T) -> bool {
+    let mut b = [99u8; 64];
+    match to_writer(value, &mut b) {
+        Err(Error { offset: 0, kind: Kind::Schema(ravel::Error::UnknownVariant) }) => b[0] == 99,
+        _ => false,
+    }
+}
+
+fn wire_modes() -> u8 {
+    if !blocked(&WireMode::Private) || !blocked(&WireMode::Input(1)) { return 181; }
+    if !blocked(&InternalMode::Local { id: 1 }) || !blocked(&AdjacentMode::Hidden) { return 182; }
+    let mut doc = Document::<16, 96>::new();
+    match from_slice(b"2", 1, &mut doc) { Ok(BareMode::Receive(2)) => {}, _ => return 183 }
+    let mut buf = [0u8; 32];
+    match to_writer(&BareMode::Send(3), &mut buf) { Ok(1) => if buf[0] != b'3' { return 184; }, _ => return 185 }
+    if !encoded::<WireMode, 12, 13>(b"{\"legacy\":2}", b"{\"current\":2}") { return 186; }
+    if !encoded::<WireMode, 8, 13>(b"{\"v1\":3}", b"{\"current\":3}") { return 187; }
+    if !encoded::<WireMode, 13, 0>(b"{\"current\":3}", b"") { return 188; }
+    if !encoded::<WireMode, 12, 5>(b"\"close_file\"", b"\"end\"") { return 189; }
+    if !encoded::<WireMode, 6, 11>(b"\"open\"", b"\"open_file\"") { return 190; }
+    if !encoded::<WireMode, 11, 0>(b"\"open_file\"", b"") { return 191; }
+    if !encoded::<WireMode, 9, 0>(b"\"private\"", b"") { return 192; }
+    if !encoded::<WireMode, 19, 0>(b"{\"output\":{\"id\":1}}", b"") { return 193; }
+    if !encoded::<InternalMode, 21, 21>(b"{\"type\":\"old\",\"id\":7}", b"{\"type\":\"new\",\"id\":7}") { return 194; }
+    if !encoded::<AdjacentMode, 33, 0>(b"{\"type\":\"legacy\",\"item\":[1,true]}", b"") { return 195; }
     0
 }

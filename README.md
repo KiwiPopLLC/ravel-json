@@ -429,3 +429,13 @@ write `#[ravel(skip_serializing_if = omit_zero, default = 0)]` where
 `omit_zero` takes a reference to the field. A missing key uses the
 default. A present value, including JSON null, must decode to the field
 type. These options require the matching Ravel update.
+
+### Directional enum variants
+
+In `ravel::record!`, use
+`#[ravel(rename(serialize = "current", deserialize = "legacy"))]`
+to accept one name and emit another. Aliases apply only to input.
+Whole variants support `skip`, `skip_serializing` and `skip_deserializing`.
+Writing a rejected variant at the root returns a schema error at byte
+zero and leaves the output untouched. Untagged decoding continues past
+skipped alternatives. See [the wire mode tests](tests/derive.rt).
