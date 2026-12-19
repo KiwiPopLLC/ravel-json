@@ -182,3 +182,10 @@ rattle build --unproved --library-crates core --crate-name app --output ./test-a
 The fast test skips verification. A verified build must pass the contracts, theorem and typing steps for the libraries, then check the application's theorem and Linux verdict. Include [proofs/Lib.antt](proofs/Lib.antt) as `--antt Lib.antt=proofs/Lib.antt` in this library's theorem step. It selects the standard core tactic.
 
 The crate root uses plain Rattle. Modules marked `#![dialect(Rust)]` use runtime bounds and arithmetic checks, and integer casts there can truncate. The proof covers safety under the declared contracts. It allows panics and does not establish complete format correctness. Run the test program as a separate behavior check.
+
+The focused theorem and typing checks pass for
+`--only io-impl-ReaderStream --only grow-` with `--max-type-depth 12`.
+These checks cover reader bounds and the JSON output wrapper under
+Ravel's contracts. The full theorem still needs a proof of the scratch
+mapping in [parse_dynamic](src/read.rt). Ravel's underlying allocation
+and slice operations have separate proof obligations.
