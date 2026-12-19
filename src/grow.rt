@@ -1,0 +1,52 @@
+//! Optional page-backed JSON output. Each mapping is uniquely owned.
+//! No references into it survive a mutable borrow.
+use core::operations;
+
+pub struct JsonBytes {
+    ptr: *mut u8,
+    len: usize,
+    capacity: usize,
+}
+
+impl JsonBytes {
+    pub(crate) fn new() -> Self {
+        JsonBytes { ptr: core::ptr::null_mut(), len: 0, capacity: 0 }
+    }
+
+    pub fn len(&self) -> usize { self.len }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        if self.len == 0 { return &[]; }
+        // The initialized prefix is live for the entire borrow.
+        unsafe { core::slice::from_raw_parts(self.ptr, self.len) }
+    }
+
+    pub(crate) fn push(&mut self, value: u8) -> bool {
+        if self.len == self.capacity {
+            if self.capacity > 4611686018427387903usize { return false; }
+            let next = if self.capacity == 0 { 4096usize } else { self.capacity * 2 };
+            // Sizes are whole pages. Failed remaps preserve the old mapping.
+            let ptr = if self.capacity == 0 {
+                unsafe { operations::map_pages(next) }
+            } else {
+                unsafe { operations::remap_pages(self.ptr, self.capacity, next) }
+            };
+            if ptr.is_null() { return false; }
+            self.ptr = ptr;
+            self.capacity = next;
+        }
+        // The exclusive mapping has at least one free byte at len.
+        unsafe { operations::store(self.ptr.add(self.len), value); }
+        self.len += 1;
+        true
+    }
+}
+
+impl Drop for JsonBytes {
+    fn drop(&mut self) {
+        if self.capacity != 0 {
+            // Release the most recent successful mapping exactly once.
+            unsafe { operations::unmap_pages(self.ptr, self.capacity); }
+        }
+    }
+}

@@ -1,6 +1,6 @@
 # Ravel JSON
 
-A JSON adapter for [Ravel](https://github.com/KiwiPopLLC/ravel) in [Rattle](https://github.com/anthropics/rattle). Parse into a borrowed [Value](https://docs.rs/serde_json/latest/serde_json/value/enum.Value.html)-style view, deserialize typed data or write directly into caller storage. No runtime, allocator or network dependency.
+A JSON adapter for [Ravel](https://github.com/KiwiPopLLC/ravel) in [Rattle](https://github.com/anthropics/rattle). Parse into a borrowed [Value](https://docs.rs/serde_json/latest/serde_json/value/enum.Value.html)-style view, deserialize typed data or write directly into caller storage. The bounded APIs require no runtime, allocator or network dependency.
 
 For generic field and element helpers, import `ravel::DeserializerExt` or `ravel::SerializerExt`. The typed writer helpers require droppable inputs.
 
@@ -115,6 +115,24 @@ complete value. Use a bounded input or a source with a definite end.
 Interrupted transfers retry. `Error::is_io()` and `Category::Io` identify
 I/O failures. `Kind::Io(code)` preserves the signed code and the offset
 counts bytes already transferred. See the [buffer tests](tests/buffers.rt).
+
+### Incremental input and growable output
+
+`ReaderStream::new(reader)` owns a synchronous `io::Read` source. Call
+`next(&mut bytes, &mut document)` or typed `next_as` repeatedly. Values
+must be separated by JSON whitespace. Each call waits for a separator
+or EOF and buffers one complete value, including its internal whitespace.
+The cursor keeps up to 256 bytes of read-ahead. The entire stream can
+exceed the caller buffer. Size it for the largest single encoded value.
+`byte_offset()` counts consumed bytes including the first separator.
+I/O, syntax and capacity failures stop the cursor. Schema errors allow
+the next read. Dropping the cursor discards unread buffered input.
+
+`to_bytes(&value)` returns an owned `JsonBytes`. Borrow the UTF-8 output
+with `as_bytes()`. Storage grows by doubling page mappings and is released
+on drop. The compact encoder supports 128 open containers. Allocation
+failure or excessive nesting returns `Kind::Capacity`. Existing document
+and fixed-buffer APIs keep their original limits.
 
 ## Preserve raw JSON
 

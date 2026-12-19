@@ -55,4 +55,8 @@ mod location;
 pub use location::{Category, Location};
 
 pub mod io;
-pub use io::{Buffer, from_reader, to_vec, to_vec_pretty};
+pub use io::{ReaderStream, Buffer, from_reader, to_vec, to_vec_pretty};
+
+mod grow;
+pub use grow::JsonBytes;
+pub use write::to_bytes;
