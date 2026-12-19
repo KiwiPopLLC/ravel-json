@@ -59,3 +59,35 @@ pub fn to_raw_value<'a, T: ravel::Serialize, const M: usize>(
         Err(e) => Err(e),
     }
 }
+
+/// Bounded counterpart of Box<RawValue>. The only constructors validate
+/// the input or copy an already validated fragment.
+#[derive(Drop)]
+pub struct OwnedRawValue<const M: usize> { bytes: [u8; M], len: usize }
+
+impl<const M: usize> OwnedRawValue<M> {
+    pub fn from_string<const N: usize, const E: usize, const B: usize>(
+        input: &[u8; N], len: usize, scratch: &mut Document<E, B>,
+    ) -> Result<Self, Error> {
+        match from_raw(input, len, scratch) {
+            Ok(raw) => raw.to_owned(), Err(e) => Err(e),
+        }
+    }
+
+    pub fn get(&self) -> (&[u8; M], usize) { (&self.bytes, self.len) }
+
+    pub fn as_raw(&self) -> RawValue<'_, M> {
+        RawValue { input: &self.bytes, start: 0, end: self.len }
+    }
+
+    pub fn into_inner(self) -> ([u8; M], usize) { (self.bytes, self.len) }
+}
+
+impl<'a, const N: usize> RawValue<'a, N> {
+    pub fn to_owned<const M: usize>(&self) -> Result<OwnedRawValue<M>, Error> {
+        let mut bytes = [0u8; M];
+        match self.copy_to(&mut bytes) {
+            Ok(len) => Ok(OwnedRawValue { bytes, len }), Err(e) => Err(e),
+        }
+    }
+}

@@ -2,6 +2,7 @@ use ravel::{Optional, Serializer};
 use ravel_json::{Category, Document, Error, StreamDeserializer};
 
 pub fn test() -> u8 {
+    let rc = owned(); if rc != 0 { return rc; }
     let rc = typed();
     if rc != 0 { return rc; }
     let mut input = [0u8; 256];
@@ -100,4 +101,25 @@ fn typed() -> u8 {
     match it.next() { core::Option::Some(Err(e)) => if !e.is_data() { return 227; }, _ => return 228 }
     if it.byte_offset() != 5 { return 229; }
     match it.next() { core::Option::None => 0, _ => 230 }
+}
+
+fn owned() -> u8 {
+    use ravel_json::OwnedRawValue;
+    let mut doc = Document::<16, 64>::new();
+    let mut src = *b" [ 1e2, \"\\u0061\" ] ";
+    let raw = match OwnedRawValue::<17>::from_string(&src, 19, &mut doc) {
+        Ok(v) => v, _ => return 177,
+    };
+    src[3] = 55;
+    let (bytes, len) = raw.get();
+    if len != 17 || bytes[2] != b'1' || bytes[3] != b'e' || bytes[8] != 92 { return 178; }
+    let view = raw.as_raw();
+    if view.byte_offset() != 0 || view.len() != 17 { return 179; }
+    match view.to_owned::<16>() { Err(e) => if e.offset != 16 { return 180; }, _ => return 181 }
+    match OwnedRawValue::<8>::from_string(b"null!", 5, &mut doc) {
+        Err(e) => if !e.is_syntax() { return 182; }, _ => return 183,
+    }
+    let (buf, n) = raw.into_inner();
+    if n != 17 || buf[16] != b']' { return 184; }
+    0
 }

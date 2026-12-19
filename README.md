@@ -303,3 +303,11 @@ Ravel records with `#[ravel(deny_unknown_fields)]` classify unexpected
 object keys as data errors. A single-field `#[ravel(transparent)]`
 wrapper encodes its inner value directly. The [codec tests](tests/derive.rt)
 cover aliases, escaped keys, duplicate input and positional records.
+
+`OwnedRawValue<M>::from_string(&bytes, len, &mut scratch)` validates
+one JSON value and owns up to M bytes after removing surrounding
+whitespace. Use `raw.to_owned::<M>()` to retain a validated stream
+fragment past the input buffer's lifetime. Both preserve interior
+spacing, escapes and number spelling. `get()` borrows the array and
+length, `as_raw()` returns a view suitable for a writer or deserializer,
+and `into_inner()` moves the array and length out.

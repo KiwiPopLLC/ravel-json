@@ -51,7 +51,7 @@ mod edit;
 pub use edit::{replace, add, remove, pointer_mut, ValueMut};
 
 mod raw;
-pub use raw::{RawValue, from_raw, to_raw_value};
+pub use raw::{RawValue, OwnedRawValue, from_raw, to_raw_value};
 
 mod location;
 pub use location::{Category, Location};
