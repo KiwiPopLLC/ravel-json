@@ -21,6 +21,8 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    let code = options();
+    if code != 0 { return code; }
     let mut doc = Document::<64, 256>::new();
     let mut input = [0u8; 256];
     let mut output = [0u8; 256];
@@ -43,4 +45,21 @@ pub fn test() -> u8 {
     let missing: Result<Client, Error> = from_slice(&input, k, &mut doc);
     match missing { Err(Error { kind: Kind::Schema(ravel::Error::MissingKey), .. }) => {}, _ => return 112 }
     0
+}
+
+#[derive(Serialize, Deserialize, Drop)]
+struct Settings { port: core::Option<u16>, active: ravel::Optional<bool> }
+
+fn options() -> u8 {
+    let mut doc = Document::<16, 64>::new();
+    let absent: Settings = match from_slice(b"{}", 2, &mut doc) { Ok(s) => s, _ => return 180 };
+    if let core::Option::Some(_) = absent.port { return 181; }
+    if let ravel::Optional::Some(_) = absent.active { return 182; }
+    let mut out = [0u8; 64];
+    match to_writer(&absent, &mut out) { Ok(27) => {}, _ => return 183 }
+    let input = b"{\"port\":80,\"active\":null}";
+    let value: Settings = match from_slice(input, 25, &mut doc) { Ok(v) => v, _ => return 184 };
+    match value.port { core::Option::Some(80) => {}, _ => return 185 }
+    let bad: Result<Settings, Error> = from_slice(b"{\"port\":true}", 13, &mut doc);
+    match bad { Err(e) => if e.is_data() { 0 } else { 186 }, _ => 187 }
 }

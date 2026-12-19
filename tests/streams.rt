@@ -2,6 +2,8 @@ use ravel::{Optional, Serializer};
 use ravel_json::{Category, Document, Error, StreamDeserializer};
 
 pub fn test() -> u8 {
+    let rc = typed();
+    if rc != 0 { return rc; }
     let mut input = [0u8; 256];
     let mut out = [0u8; 256];
     let mut scratch = Document::<16, 64>::new();
@@ -70,4 +72,18 @@ pub fn test() -> u8 {
         Err(_) => return 160,
     }
     0
+}
+
+fn typed() -> u8 {
+    let mut doc = Document::<8, 32>::new();
+    let mut de = match ravel_json::Deserializer::from_slice(b"1 2  256 4", 10) {
+        Ok(d) => d, _ => return 223,
+    };
+    match de.deserialize::<u8, 8, 32>(&mut doc) { Ok(1) => {}, _ => return 224 }
+    let mut it = de.into_iter::<u8, 8, 32>(&mut doc);
+    match it.next() { core::Option::Some(Ok(2)) => {}, _ => return 225 }
+    if it.byte_offset() != 3 { return 226; }
+    match it.next() { core::Option::Some(Err(e)) => if !e.is_data() { return 227; }, _ => return 228 }
+    if it.byte_offset() != 5 { return 229; }
+    match it.next() { core::Option::None => 0, _ => 230 }
 }

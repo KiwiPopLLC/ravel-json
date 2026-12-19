@@ -500,3 +500,69 @@ impl<'a, const N: usize> StreamDeserializer<'a, N> {
         }
     }
 }
+
+/// Incremental typed decoding. The caller supplies a reusable document when
+/// converting to an iterator so no per-value allocation is needed.
+#[derive(Drop)]
+pub struct Deserializer<'a, const N: usize> { stream: StreamDeserializer<'a, N> }
+
+impl<'a, const N: usize> Deserializer<'a, N> {
+    pub fn from_slice(input: &'a [u8; N], len: usize) -> Result<Self, Error> {
+        match StreamDeserializer::new(input, len) {
+            Ok(stream) => Ok(Deserializer { stream }),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn from_str(input: &'a [u8; N], len: usize) -> Result<Self, Error> {
+        Deserializer::from_slice(input, len)
+    }
+
+    pub fn end(&mut self) -> Result<(), Error> { self.stream.end() }
+
+    pub fn deserialize<T: Deserialize, const E: usize, const B: usize>(
+        &mut self, doc: &mut Document<E, B>,
+    ) -> Result<T, Error> {
+        match self.stream.next_as(doc) {
+            Ok(ravel::Optional::Some(v)) => Ok(v),
+            Ok(ravel::Optional::None) => Err(self.stream.reader.error(Kind::UnexpectedEnd)),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn into_iter<'b, T: Deserialize, const E: usize, const B: usize>(
+        self, doc: &'b mut Document<E, B>,
+    ) -> TypedStream<'a, 'b, T, N, E, B> {
+        TypedStream { stream: self.stream, doc, decode: ravel::from_value::<T, E, B> }
+    }
+}
+
+#[derive(Drop)]
+pub struct TypedStream<'a, 'b, T, const N: usize, const E: usize, const B: usize> {
+    stream: StreamDeserializer<'a, N>,
+    doc: &'b mut Document<E, B>,
+    decode: fn(&Document<E, B>) -> Result<T, ravel::Error>,
+}
+
+impl<'a, 'b, T, const N: usize, const E: usize, const B: usize> TypedStream<'a, 'b, T, N, E, B> {
+    pub fn byte_offset(&self) -> usize { self.stream.byte_offset() }
+
+    pub fn next(&mut self) -> core::Option<Result<T, Error>> {
+        if self.stream.failed { return core::Option::None; }
+        self.stream.reader.space();
+        let start = self.stream.reader.pos;
+        match self.stream.next(self.doc) {
+            Ok(false) => core::Option::None,
+            Err(e) => core::Option::Some(Err(e)),
+            Ok(true) => match (self.decode)(self.doc) {
+                Ok(v) => core::Option::Some(Ok(v)),
+                Err(e) => {
+                    let offset = self.stream.offset;
+                    self.stream.failed = true;
+                    self.stream.offset = start;
+                    core::Option::Some(Err(Error { offset, kind: Kind::Schema(e) }))
+                }
+            }
+        }
+    }
+}

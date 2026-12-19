@@ -136,3 +136,5 @@ local fixtures only.
 Call `doc.sort_all_objects()` on a complete document before writing it to sort keys throughout the tree. Repeated keys remain in their original relative order. Parsing and writing alone preserve insertion order.
 
 Use `serialize_entry` or `serialize_key` followed by `serialize_value` inside a map. Boolean and finite numeric keys become strings. Null and compound keys are rejected. Direct scalar writes still require string keys.
+
+`Deserializer::from_slice(input, len)` and `from_str` support sequential `deserialize(&mut doc)` calls and `end()`. Convert to a typed stream with `into_iter::<u8, 16, 64>(&mut doc)` for an 8-bit integer and a document with 16 nodes and 64 payload bytes. `next()` returns `core::Option<Result<T, Error>>`. A schema error stops this iterator and leaves its byte offset at the start of the rejected value. The existing `StreamDeserializer::next_as` supports recovery after a schema mismatch.
