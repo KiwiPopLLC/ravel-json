@@ -17,14 +17,15 @@ pub fn test() -> u8 {
     let mut doc = Document::<48, 128>::new();
     let mut out = Document::<48, 128>::new();
     let id = 15u32;
-    let root = match json!(&mut doc, {
+    match json!(&mut doc, {
         "name": "Kiwi",
         "items": [true, null, 42, 3.125, id, (id + 2)],
         "extra": {"a/b": false},
-    }) { Ok(v) => v, Err(_) => return 113 };
+    }) { Ok(_) => {}, Err(_) => return 113 };
     if !same(&doc, b"{\"name\":\"Kiwi\",\"items\":[true,null,42,3.125,15,17],\"extra\":{\"a/b\":false}}") {
         return 114;
     }
+    let root = match doc.root() { Ok(v) => v, Err(_) => return 113 };
     if let Err(_) = replace(&root, b"/items/1", 8, &(-8i32), &mut out) { return 115; }
     if !same(&out, b"{\"name\":\"Kiwi\",\"items\":[true,-8,42,3.125,15,17],\"extra\":{\"a/b\":false}}") {
         return 116;

@@ -2,12 +2,13 @@ use ravel::{Deserialize, Serialize};
 use ravel_json::{Number, Error, Kind, Category, Document, from_reader, to_vec, to_vec_pretty, Buffer};
 use ravel_json::io::{Read, Write};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 struct Id(u32);
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 enum Event { Reset, Count(Id), Sample { value: Number, ok: bool } }
 
+#[derive(Drop)]
 struct Reader<'a, const N: usize> {
     input: &'a [u8; N],
     position: usize,
@@ -27,6 +28,7 @@ impl<'a, const N: usize> Read for Reader<'a, N> {
     }
 }
 
+#[derive(Drop)]
 struct Writer { bytes: [u8; 128], sent: usize, interrupt: bool, stop: usize }
 impl Write for Writer {
     fn write<const N: usize>(&mut self, src: &[u8; N], offset: usize, len: usize) -> Result<usize, isize> {

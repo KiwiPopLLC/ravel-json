@@ -22,7 +22,7 @@ fn active() -> bool {
 
 - `Document<E, B>` owns a tree. Allow one event per scalar or key and two per container, plus `B` bytes total for decoded strings, keys and number tokens. Parsing and serialization use iterative traversal. The parser needs an additional `E` flags and `B` scratch bytes. Size the arrays for the stack.
 - `Value` is a borrowed view into a complete document. Use `get`, `get_index`, `children` or `pointer` to navigate. Pointers use slash-separated UTF-8 tokens, `~0` for tilde, `~1` for slash, and canonical decimal array indices. An empty pointer selects the root. Duplicate keys are preserved in order. Named lookup rejects ambiguous keys.
-- `StreamDeserializer::new(input, len)` validates UTF-8 for a complete buffer. Each `next(&mut doc)` reads one whitespace-separated value, returning `Ok(false)` at EOF. `byte_offset()` includes consumed whitespace. Use `next_as` for typed reads and `next_raw` for a borrowed fragment. After a typed mismatch you can continue from the next value. A syntax or capacity error stops the cursor.
+- `StreamDeserializer::new(input, len)` validates UTF-8 for a complete buffer. Each `next(&mut doc)` reads one value, including adjacent objects, arrays and strings, returning `Ok(false)` at EOF. `byte_offset()` includes consumed whitespace. Use `next_as` for typed reads and `next_raw` for a borrowed fragment. After a typed mismatch you can continue from the next value. A syntax or capacity error stops the cursor.
 
 ## Build and edit
 
@@ -50,7 +50,7 @@ fn example() -> bool {
 
 ## Typed values and output
 
-`from_slice(input, len, &mut doc)` and its alias `from_str` decode any `ravel::Deserialize` type. The typed result owns its data. `from_value` and `to_value` convert between a document and a typed value. The [compiled examples](tests/general.rt) include nested tuples, optional fields and tagged results. The [derived client example](tests/derive.rt) combines `#[derive(Serialize, Deserialize)]` with `ravel::record!` for field renaming, missing defaults and skipped local state.
+`from_slice(input, len, &mut doc)` and its alias `from_str` decode any `ravel::Deserialize` type. The typed result owns its data. `from_value` and `to_value` convert between a document and a typed value. The [compiled examples](tests/general.rt) include nested tuples, optional fields and tagged results. The [derived client example](tests/derive.rt) combines `#[derive(Serialize, Deserialize, Drop)]` with `ravel::record!` for field renaming, missing defaults and skipped local state.
 
 Call `to_writer(&value, output)` or `to_writer_pretty` on any `ravel::Serialize` type, including a borrowed subtree. The aliases `to_string` and `to_string_pretty` use the same borrowed UTF-8 output arrays. Read only the first `n` bytes on `Ok(n)`. Discard partial output on error. Pretty output uses two spaces per level. `Serializer::new` and `Serializer::pretty` support direct event writes. Call `finish()` after writing one balanced value. A serializer uses one frame slot per output byte of capacity.
 
@@ -108,21 +108,25 @@ counts bytes already transferred. See the [buffer tests](tests/buffers.rt).
 
 `Error` carries a `Kind` and a zero-based byte `offset` into the input, pointer or output. A truncated token points to EOF. A typed conversion error after parsing points to the end of the input. `Kind::Schema` preserves Ravel’s typed cause. An output capacity error points to the first byte that did not fit. Use `classify()` for the category or `location(input, len)` for one-based lines and byte columns. For typed stream reads a schema error points to the next cursor position.
 
+Use `as_array()` to iterate elements and `as_object()` to iterate key/value
+pairs in source order. `as_null()` checks for null. `is_f64()` recognizes
+finite decimal and exponent forms. `StreamDeserializer::end()` checks that
+only whitespace remains.
+
 ## Build and test
 
-All executable source, including the tests, is Rattle. The [crates](crates)
-file lists crate roots and their dependencies in the format read by the
-[pinned Rattle Stage 0 compiler](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/reference/stage0).
 Keep a sibling `ravel` checkout for the serializer traits and bootstrap core.
 
-Build AnTT for that revision. Set `ANTT` to its absolute executable path
-and `X86_MODEL` to the checkout’s `x86-model` directory. Use paths without
-spaces and a fresh `WORK` directory for each build. Point `SKIPPED` and
-`UNCOMPILED` at an empty file so unsupported items fail the build.
+Use the [self-hosted Rattle compiler at 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle#building-from-source)
+on x86-64 Linux. Put its `rattle/build` directory on `PATH` and run these
+commands in Bash from the repository root.
 
-From the repository root, invoke the compiler as
-`stage0.sh --unproved crates ./test-app`. Check that the compiler reports
-`skipped`, `uncompiled` and `stubs` are empty. Run `./test-app` on x86-64
-Linux or `qemu-x86_64 -cpu max ./test-app` on ARM Linux. A zero exit
-status means the tests passed. Stage 0 does not verify source contracts
-or borrowing. Use trusted local fixtures only.
+```bash
+manifest=crates
+mapfile -t inputs < <(sed 's/ /=/; s/ /,/g' "$manifest")
+rattle build --unproved --crate-name app --output ./test-app \
+    --library-crates core,os "${inputs[@]}" && ./test-app
+```
+
+A successful test exits with zero. This build skips proofs. Use trusted
+local fixtures only.

@@ -3,6 +3,7 @@
 use crate::{Error, Kind};
 use ravel::{List, Object, Text, Token, Value};
 
+#[derive(Drop)]
 struct Reader<'a, const N: usize> {
     input: &'a [u8; N],
     len: usize,
@@ -372,6 +373,7 @@ impl<'a, const N: usize> Reader<'a, N> {
 
 /// Consecutive whitespace-separated JSON values in one borrowed input.
 /// On failure the cursor stops and no partial document is exposed.
+#[derive(Drop)]
 pub struct StreamDeserializer<'a, const N: usize> {
     reader: Reader<'a, N>,
     failed: bool,
@@ -385,6 +387,14 @@ impl<'a, const N: usize> StreamDeserializer<'a, N> {
         Ok(StreamDeserializer { reader: Reader { input, len, pos: 0 }, failed: false })
     }
 
+    pub fn end(&mut self) -> Result<(), Error> {
+        self.reader.space();
+        if self.failed || self.reader.pos != self.reader.len {
+            return Err(self.reader.error(Kind::Syntax));
+        }
+        Ok(())
+    }
+
     pub fn byte_offset(&self) -> usize { self.reader.pos }
 
     pub fn next<const E: usize, const B: usize>(&mut self, out: &mut Document<E, B>) -> Result<bool, Error> {
@@ -392,6 +402,7 @@ impl<'a, const N: usize> StreamDeserializer<'a, N> {
         if self.failed { return Ok(false); }
         self.reader.space();
         if self.reader.pos == self.reader.len { return Ok(false); }
+        let first = self.reader.input[self.reader.pos];
         if let Err(e) = self.reader.tree(out) {
             self.failed = true;
             out.clear();
@@ -399,7 +410,14 @@ impl<'a, const N: usize> StreamDeserializer<'a, N> {
         }
         let end = self.reader.pos;
         self.reader.space();
-        if end != self.reader.len && end == self.reader.pos {
+        // Arrays, objects and strings delimit themselves. After a scalar,
+        // a structural byte can also establish the next token boundary.
+        let delimited = first == b'[' || first == b'{' || first == b'"';
+        if !delimited && end < self.reader.len && end == self.reader.pos {
+            match self.reader.input[end] {
+                b'[' | b'{' | b'"' | b']' | b'}' | b',' | b':' => return Ok(true),
+                _ => {},
+            }
             self.failed = true;
             out.clear();
             return Err(self.reader.error(Kind::Syntax));
@@ -419,9 +437,9 @@ pub fn parse_value<const N: usize, const E: usize, const B: usize>(
         Ok(false) => return Err(Error { offset: len, kind: Kind::UnexpectedEnd }),
         Ok(true) => {}
     }
-    if stream.byte_offset() != len {
+    if let Err(e) = stream.end() {
         output.clear();
-        return Err(Error { offset: stream.byte_offset(), kind: Kind::Syntax });
+        return Err(e);
     }
     Ok(())
 }

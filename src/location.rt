@@ -1,7 +1,9 @@
 //! Locations are computed on demand so successful reads need no line table.
 use crate::{Error, Kind};
 
+#[derive(Drop)]
 pub enum Category { Io, Eof, Syntax, Data, Capacity }
+#[derive(Drop)]
 pub struct Location { pub line: usize, pub column: usize }
 
 impl Error {

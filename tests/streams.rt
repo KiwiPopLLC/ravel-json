@@ -5,6 +5,22 @@ pub fn test() -> u8 {
     let mut input = [0u8; 256];
     let mut out = [0u8; 256];
     let mut scratch = Document::<16, 64>::new();
+    let mut adjacent = match StreamDeserializer::new(b"{}[]true\"x\"1", 12) {
+        Ok(s) => s, Err(_) => return 210,
+    };
+    if let Ok(_) = adjacent.end() { return 211; }
+    let mut count = 0usize;
+    while count < 5 {
+        match adjacent.next_as::<ravel::IgnoredAny, 16, 64>(&mut scratch) {
+            Ok(Optional::Some(_)) => count += 1, _ => return 212,
+        }
+    }
+    if let Err(_) = adjacent.end() { return 213; }
+    let mut joined = match StreamDeserializer::new(b"truefalse", 9) {
+        Ok(s) => s, Err(_) => return 214,
+    };
+    if let Ok(_) = joined.next(&mut scratch) { return 215; }
+    if scratch.complete() { return 216; }
     let n = super::load(b"\n { \"x\" : \"\\u0041\" } \t false\n 256  9", &mut input);
     let mut stream = match StreamDeserializer::new(&input, n) { Ok(s) => s, Err(_) => return 137 };
     let raw = match stream.next_raw(&mut scratch) { Ok(Optional::Some(v)) => v, _ => return 138 };

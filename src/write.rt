@@ -1,5 +1,6 @@
 use crate::{Kind, Error};
 
+#[derive(Drop)]
 struct Writer<'a, const M: usize> {
     buffer: &'a mut [u8; M],
     used: usize,
@@ -161,6 +162,7 @@ enum Frame { ArrayStart, ArrayNext, ObjectStart, ObjectNext, Value }
 
 /// A direct serializer. Every open frame accounts for at least one
 /// output byte, so M bounds both the encoded size and nesting depth.
+#[derive(Drop)]
 pub struct Serializer<'a, const M: usize> {
     out: Writer<'a, M>,
     frames: [Frame; M],

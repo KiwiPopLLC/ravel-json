@@ -1,7 +1,7 @@
 use ravel::{Serialize, Deserialize, Deserializer};
 use ravel_json::{Document, Number, from_slice, to_writer, to_value, from_value};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 struct Sample { id: u128, delta: i128, x: f32, y: f64 }
 
 fn same<const N: usize>(data: &[u8; 200], len: usize, want: &[u8; N]) -> bool {
@@ -25,6 +25,10 @@ pub fn run() -> u8 {
     }
     let mut doc = Document::<16, 180>::new();
     let back: Sample = match from_slice(&buf, n, &mut doc) { Ok(s) => s, _ => return 153 };
+    let root = match doc.root() { Ok(v) => v, Err(_) => return 221 };
+    let mut pairs = match root.as_object() { Ok(p) => p, Err(_) => return 222 };
+    match pairs.next() { Ok((k, v)) => if !k.equals(b"id", 2) || v.is_f64() { return 223; }, _ => return 224 }
+    if !pairs.has_next() { return 225; }
     if back.id != value.id || back.delta != value.delta || back.x != value.x || back.y.to_bits() != 1 {
         return 154;
     }

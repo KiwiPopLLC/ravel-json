@@ -1,10 +1,10 @@
 use ravel::{Serialize, Deserialize};
 use ravel_json::{Error, Kind, Document, from_slice, to_writer};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 enum State { Active, Paused }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 struct Item { id: u64, state: State }
 
 ravel::record! {

@@ -9,6 +9,7 @@ pub use ravel::{Decimal as Number, Document, ValueRef as Value, Kind as ValueKin
 mod value;
 pub use value::to_value;
 
+#[derive(Drop)]
 pub enum Kind {
     Io(isize),
     Syntax,
@@ -20,6 +21,7 @@ pub enum Kind {
     Schema(ravel::Error),
 }
 
+#[derive(Drop)]
 pub struct Error {
     pub offset: usize,
     pub kind: Kind,

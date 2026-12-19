@@ -22,6 +22,7 @@ fn index<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> Result<us
     Ok(result)
 }
 
+#[derive(Drop)]
 pub(crate) struct Path<'a, const N: usize> {
     path: &'a [u8; N],
     len: usize,
