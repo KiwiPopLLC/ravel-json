@@ -1095,26 +1095,16 @@ fn catch_all() -> u8 {
     0
 }
 
-fn encode_slot<S: ravel::Serializer>(n: &u8, out: &mut S) -> Result<(), ravel::Error> {
-    if *n == 255 { return Err(ravel::Error::TypeMismatch); }
-    out.serialize_u8(*n + 1)
-}
-
-fn decode_slot<D: ravel::Deserializer>(input: &D) -> Result<u8, ravel::Error> {
-    match input.deserialize_value::<u8>() {
-        Ok(0) => Err(ravel::Error::TypeMismatch),
-        Ok(n) => Ok(n - 1), Err(e) => Err(e),
-    }
-}
+mod slot;
 
 ravel::record! {
     #[ravel(rename_all = "camelCase", deny_unknown_fields)]
     struct Slots {
-        #[ravel(serialize_with = encode_slot, deserialize_with = decode_slot, alias = "x")]
+        #[ravel(with = slot, alias = "x")]
         first_slot: u8,
-        #[ravel(deserialize_with = decode_slot, rename = "y", default = 8)]
+        #[ravel(deserialize_with = slot::deserialize, rename = "y", default = 8)]
         next: u8,
-        #[ravel(serialize_with = encode_slot, default = 7)]
+        #[ravel(serialize_with = slot::serialize, default = 7)]
         third: u8,
     }
 }
