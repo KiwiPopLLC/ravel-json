@@ -325,7 +325,10 @@ the spelling supplied by the sender, including `-0` and wide integers.
 
 [Enum naming tests](tests/derive.rt) compare all eight Serde naming
 rules, including acronyms and digits, with external, internal and
-adjacent tags. Use a Ravel checkout with enum `rename_all` support.
+adjacent tags. The tests also cover `rename_all_fields` on all four
+representations, including untagged enums. Use a sibling Ravel checkout
+with both enum rules. Fields renamed by the rule accept only their wire
+spelling. Missing optional fields still decode to `None`.
 
 Match `map.entry(key)` on `map::Entry::Occupied` or `Vacant` for direct
 access. The entry holds an exclusive borrow of the map. Occupied entries

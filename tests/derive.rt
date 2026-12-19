@@ -21,6 +21,7 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    let rc = enum_fields(); if rc != 0 { return rc; }
     let rc = variant_names(); if rc != 0 { return rc; }
     let rc = rename_rules(); if rc != 0 { return rc; }
     let rc = newtypes(); if rc != 0 { return rc; }
@@ -526,5 +527,59 @@ fn variant_names() -> u8 {
     if !encoded::<NamedAction, 14, 0>(b"{\"SetCount\":2}", b"") { return 170; }
     if !encoded::<Operation, 20, 0>(b"{\"type\":\"CloseFile\"}", b"") { return 171; }
     if !encoded::<MessageType, 15, 0>(b"{\"kind\":\"NoOp\"}", b"") { return 172; }
+    0
+}
+
+ravel::record! {
+    #[ravel(rename_all_fields = "kebab-case")]
+    enum FieldEvent { Idle, UserId(u8), UserPair(u8, bool), CreateUser { user_id: u8, is_admin: bool } }
+}
+
+ravel::record! {
+    #[ravel(tag = "type", rename_all_fields = "camelCase", rename_all = "snake_case")]
+    enum FieldCommand { CreateUser { user_id: u8, is_admin: core::Option<bool> }, NoOp }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "camelCase", content = "data", tag = "event_type", rename_all_fields = "SCREAMING_SNAKE_CASE")]
+    enum FieldMessage { SendMessage { room_id: u8 }, JoinRoom(u8) }
+}
+
+ravel::record! {
+    #[ravel(untagged, rename_all_fields = "PascalCase")]
+    enum FieldInput { SetUser { user_id: u8 }, SetName { name_id: u8 }, Number(u8) }
+}
+
+fn enum_fields() -> u8 {
+    let json = b"{\"CreateUser\":{\"user-id\":3,\"is-admin\":true}}";
+    if !encoded::<FieldEvent, 44, 44>(json, json) { return 180; }
+    let json = b"\"Idle\"";
+    if !encoded::<FieldEvent, 6, 6>(json, json) { return 181; }
+    let json = b"{\"UserId\":3}";
+    if !encoded::<FieldEvent, 12, 12>(json, json) { return 182; }
+    let json = b"{\"UserPair\":[4,true]}";
+    if !encoded::<FieldEvent, 21, 21>(json, json) { return 183; }
+    if !encoded::<FieldEvent, 23, 44>(b"{\"CreateUser\":[3,true]}", b"{\"CreateUser\":{\"user-id\":3,\"is-admin\":true}}") { return 184; }
+    if !encoded::<FieldEvent, 44, 0>(b"{\"CreateUser\":{\"user_id\":3,\"is_admin\":true}}", b"") { return 185; }
+    let json = b"{\"type\":\"create_user\",\"userId\":4,\"isAdmin\":true}";
+    if !encoded::<FieldCommand, 48, 48>(json, json) { return 186; }
+    if !encoded::<FieldCommand, 33, 48>(b"{\"userId\":2,\"type\":\"create_user\"}", b"{\"type\":\"create_user\",\"userId\":2,\"isAdmin\":null}") { return 187; }
+    let json = b"{\"type\":\"no_op\"}";
+    if !encoded::<FieldCommand, 16, 16>(json, json) { return 188; }
+    if !encoded::<FieldCommand, 34, 0>(b"{\"type\":\"create_user\",\"user_id\":1}", b"") { return 189; }
+    if !encoded::<FieldCommand, 35, 0>(b"{\"type\":\"create_user\",\"userId\":256}", b"") { return 190; }
+    if !encoded::<FieldCommand, 32, 0>(b"{\"type\":\"CreateUser\",\"userId\":1}", b"") { return 191; }
+    let json = b"{\"event_type\":\"sendMessage\",\"data\":{\"ROOM_ID\":8}}";
+    if !encoded::<FieldMessage, 49, 49>(json, json) { return 192; }
+    let json = b"{\"event_type\":\"joinRoom\",\"data\":9}";
+    if !encoded::<FieldMessage, 34, 34>(json, json) { return 193; }
+    if !encoded::<FieldMessage, 49, 0>(b"{\"event_type\":\"sendMessage\",\"data\":{\"room_id\":8}}", b"") { return 194; }
+    let json = b"{\"UserId\":9}";
+    if !encoded::<FieldInput, 12, 12>(json, json) { return 195; }
+    let json = b"{\"NameId\":1}";
+    if !encoded::<FieldInput, 12, 12>(json, json) { return 196; }
+    let json = b"7";
+    if !encoded::<FieldInput, 1, 1>(json, json) { return 197; }
+    if !encoded::<FieldInput, 13, 0>(b"{\"user_id\":9}", b"") { return 198; }
     0
 }
