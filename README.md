@@ -212,3 +212,11 @@ writing to an `AsyncWrite`. Encoding failures leave the writer untouched.
 The adapter retries interruptions, handles short transfers and returns
 `Kind::Io` with the signed error and byte offset. Flush buffered writers
 separately. Cancellation can leave a partially transferred document.
+
+The [record fixtures](tests/derive.rt) also exercise Ravel field aliases
+and positional input. For a field marked
+`#[ravel(rename = "newId", alias = "oldId")]`, either key is accepted
+on input and only `newId` is emitted. Supplying both is an error.
+Arrays use declaration order and omit skipped fields. An optional field
+can be absent in an object. In an array, supply null in its position
+unless the field has an explicit default.
