@@ -1,0 +1,33 @@
+#![dialect(Rust)]
+use ravel::{Deserializer, Error};
+use ravel_json::{parse_dynamic, to_bytes};
+
+pub fn run() -> u8 {
+    let input = b"{\"k\":null,\"k\":[true,42,{\"s\":\"a\\nb\"}]}";
+    let doc = match parse_dynamic(input, input.len()) { Ok(d) => d, _ => return 240 };
+    let root = match doc.root() { Ok(v) => v, _ => return 241 };
+    let list = match root.get(b"k", 1) { Ok(v) => v, _ => return 242 };
+    let num = match list.get_index(1) { Ok(v) => v, _ => return 243 };
+    match num.as_u64() { Ok(42) => {}, _ => return 244 }
+    match list.get_index(3) { Err(Error::Index) => {}, _ => return 245 }
+    if let Ok(_) = parse_dynamic(b"{}[]", 4) { return 246; }
+    if let Ok(_) = parse_dynamic(b"[1,]", 4) { return 247; }
+    if let Ok(_) = parse_dynamic(b"", 0) { return 248; }
+    // Force both storage arenas to grow. Retain no input references.
+    let mut data = [b'x'; 9218];
+    data[0] = b'[';
+    let mut i = 1usize;
+    while i < 4097 { data[i] = b'0'; data[i + 1] = b','; i += 2; }
+    data[4097] = b'"';
+    data[9216] = b'"';
+    data[9217] = b']';
+    let big = match parse_dynamic(&data, 9218) { Ok(d) => d, _ => return 249 };
+    data[5120] = b'y';
+    let root = match big.root() { Ok(v) => v, _ => return 250 };
+    if root.len() != 2049 { return 251; }
+    let text = match root.get_index(2048) { Ok(v) => v, _ => return 252 };
+    if text.len() != 5118 { return 253; }
+    let out = match to_bytes(&root) { Ok(v) => v, _ => return 254 };
+    if out.len() != 9218 || out.as_bytes()[5120] != b'x' { return 255; }
+    0
+}

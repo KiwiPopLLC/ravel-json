@@ -1,0 +1,19 @@
+//! Owned JSON output shares Ravel's initialized-prefix storage.
+#[derive(Drop)]
+pub struct JsonBytes {
+    bytes: ravel::Growable<u8>,
+}
+
+impl JsonBytes {
+    pub(crate) fn new() -> Self {
+        JsonBytes { bytes: ravel::Growable::new() }
+    }
+
+    pub fn len(&self) -> usize { self.bytes.len() }
+
+    pub fn as_bytes(&self) -> &[u8] { self.bytes.as_slice() }
+
+    pub(crate) fn push(&mut self, value: u8) -> bool {
+        match self.bytes.push(value) { Ok(()) => true, Err(_) => false }
+    }
+}

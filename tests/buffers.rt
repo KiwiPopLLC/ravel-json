@@ -8,6 +8,7 @@ struct Id(u32);
 #[derive(Serialize, Deserialize)]
 enum Event { Reset, Count(Id), Sample { value: Number, ok: bool } }
 
+#[derive(Drop)]
 struct Reader<'a, const N: usize> {
     input: &'a [u8; N],
     position: usize,
@@ -49,6 +50,12 @@ fn matches<const N: usize>(bytes: &[u8; 128], n: usize, data: &[u8; N]) -> bool 
 }
 
 pub fn run() -> u8 {
+    let ahead = read_ahead();
+    if ahead != 0 { return ahead; }
+    let dynamic = growing();
+    if dynamic != 0 { return dynamic; }
+    let code = stream();
+    if code != 0 { return code; }
     let input = b"[\"Reset\",{\"Count\":42},{\"Sample\":{\"value\":-1.010E+23,\"ok\":true}}]";
     let mut doc = Document::<64, 256>::new();
     let mut bytes = [0u8; 128];
@@ -94,4 +101,79 @@ pub fn run() -> u8 {
     }
     if doc.complete() { return 218; }
     0
+}
+
+fn stream() -> u8 {
+    let input = b"  10\n[\"a\\\" b\", 4] 99 1234567890123";
+    let mut stream = ravel_json::ReaderStream::new(Reader { input, position: 0, interrupt: true, fail: 500 });
+    let mut doc = Document::<16, 64>::new();
+    let mut buf = [0u8; 12];
+    let first: Result<ravel::Optional<u8>, Error> = stream.next_as(&mut buf, &mut doc);
+    match first { Ok(ravel::Optional::Some(10)) => {}, _ => return 220 }
+    if stream.byte_offset() != 5 { return 221; }
+    let second: Result<ravel::Optional<u8>, Error> = stream.next_as(&mut buf, &mut doc);
+    match second { Err(Error { kind: Kind::Schema(_), .. }) => {}, _ => return 222 }
+    let third: Result<ravel::Optional<u8>, Error> = stream.next_as(&mut buf, &mut doc);
+    match third { Ok(ravel::Optional::Some(99)) => {}, _ => return 223 }
+    let start = stream.byte_offset();
+    match stream.next(&mut buf, &mut doc) {
+        Err(Error { offset, kind: Kind::Capacity }) => if offset != start + 12 { return 224; },
+        _ => return 225,
+    }
+    match stream.next(&mut buf, &mut doc) { Ok(false) => {}, _ => return 226 }
+    let mut short = ravel_json::ReaderStream::new(Reader { input: b"1 [", position: 0, interrupt: false, fail: 4 });
+    match short.next(&mut buf, &mut doc) { Ok(true) => {}, _ => return 227 }
+    match short.next(&mut buf, &mut doc) { Err(Error { offset: 3, .. }) => {}, _ => return 228 }
+    0
+}
+
+fn growing() -> u8 {
+    let mut items = ravel::Sequence::<u32, 2048>::new();
+    let mut i = 0usize;
+    while i < 2048 {
+        if let Err(_) = items.push(12345) { return 229; }
+        i += 1;
+    }
+    let out = match ravel_json::to_bytes(&items) { Ok(v) => v, _ => return 230 };
+    if out.len() != 12289 { return 231; }
+    let data = out.as_bytes();
+    if data[0] != b'[' || data[12288] != b']' { return 232; }
+    i = 0;
+    while i < 2048 {
+        if data[6 * i + 1] != b'1' || data[6 * i + 5] != b'5' { return 233; }
+        i += 1;
+    }
+    0
+}
+
+#[derive(Drop)]
+struct Chunk { done: bool }
+
+impl Read for Chunk {
+    fn read(&mut self, dst: &mut [u8; 256], limit: usize) -> Result<usize, isize> {
+        if self.done { return Ok(0); }
+        if limit < 5 { return Err(-22); }
+        self.done = true;
+        let input = b"1 2 3";
+        let mut i = 0usize;
+        while i < 5 { dst[i] = input[i]; i += 1; }
+        Ok(5)
+    }
+}
+
+fn read_ahead() -> u8 {
+    let mut stream = ravel_json::ReaderStream::new(Chunk { done: false });
+    let mut bytes = [0u8; 1];
+    let mut doc = Document::<1, 1>::new();
+    let mut n = 1u8;
+    while n <= 3 {
+        let item: Result<ravel::Optional<u8>, Error> = stream.next_as(&mut bytes, &mut doc);
+        match item { Ok(ravel::Optional::Some(v)) => if v != n { return 234; }, _ => return 235 }
+        n += 1;
+    }
+    match stream.next(&mut bytes, &mut doc) { Ok(false) => {}, _ => return 236 }
+    let mut failed = ravel_json::ReaderStream::new(Reader { input: b"1 ", position: 0, interrupt: false, fail: 1 });
+    match failed.next(&mut bytes, &mut doc) {
+        Err(Error { kind: Kind::Io(-5), offset: 1 }) => 0, _ => 237,
+    }
 }

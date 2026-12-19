@@ -1,8 +1,27 @@
 # Ravel JSON
 
-A JSON adapter for [Ravel](https://github.com/KiwiPopLLC/ravel) in [Rattle](https://github.com/anthropics/rattle). Parse into a borrowed [Value](https://docs.rs/serde_json/latest/serde_json/value/enum.Value.html)-style view, deserialize typed data or write directly into caller storage. No runtime, allocator or network dependency.
+A JSON adapter for [Ravel](https://github.com/KiwiPopLLC/ravel) in [Rattle](https://github.com/anthropics/rattle). Parse into a borrowed [Value](https://docs.rs/serde_json/latest/serde_json/value/enum.Value.html)-style view, deserialize typed data or write directly into caller storage. The bounded APIs require no runtime, allocator or network dependency.
 
 For generic field and element helpers, import `ravel::DeserializerExt` or `ravel::SerializerExt`. The typed writer helpers require droppable inputs.
+
+## Dynamically allocated trees
+
+Use [Ravel PR 12](https://github.com/KiwiPopLLC/ravel/pull/12) or its merged
+revision. `parse_dynamic(input, len)` returns an owned `DynamicDocument`
+with growing node and scalar storage. It uses a temporary page mapping of
+twice the input array capacity rounded up to whole pages, released before
+return. No input or scratch borrow survives parsing.
+
+```rattle
+use ravel::Deserializer;
+let doc = ravel_json::parse_dynamic(b"[1,true]", 8);
+```
+
+Call `root()` on the successful document and use `get`, `get_index`,
+`get_entry` or `decode` on the borrowed `DynamicValue`. Lookup chooses the
+last duplicate. Serialization and entry iteration preserve every occurrence.
+`to_bytes(&root)` grows its output and supports 128 open containers.
+See [the dynamic tests](tests/dynamic.rt) for large arrays and long strings.
 
 ## Read any JSON value
 
@@ -116,6 +135,24 @@ Interrupted transfers retry. `Error::is_io()` and `Category::Io` identify
 I/O failures. `Kind::Io(code)` preserves the signed code and the offset
 counts bytes already transferred. See the [buffer tests](tests/buffers.rt).
 
+### Incremental input and growable output
+
+`ReaderStream::new(reader)` owns a synchronous `io::Read` source. Call
+`next(&mut bytes, &mut document)` or typed `next_as` repeatedly. Values
+must be separated by JSON whitespace. Each call waits for a separator
+or EOF and buffers one complete value, including its internal whitespace.
+The cursor keeps up to 256 bytes of read-ahead. The entire stream can
+exceed the caller buffer. Size it for the largest single encoded value.
+`byte_offset()` counts consumed bytes including the first separator.
+I/O, syntax and capacity failures stop the cursor. Schema errors allow
+the next read. Dropping the cursor discards unread buffered input.
+
+`to_bytes(&value)` returns an owned `JsonBytes`. Borrow the UTF-8 output
+with `as_bytes()`. Storage grows by doubling page mappings and is released
+on drop. The compact encoder supports 128 open containers. Allocation
+failure or excessive nesting returns `Kind::Capacity`. Existing document
+and fixed-buffer APIs keep their original limits.
+
 ## Preserve raw JSON
 
 `from_raw` validates a complete input with a scratch document and returns a `RawValue` borrowing the original bytes. `to_raw_value` borrows a newly serialized output buffer. Use `copy_to` or `Serializer::raw_value` to preserve internal whitespace and escape spelling while excluding surrounding whitespace. [The stream tests](tests/streams.rt) read a raw fragment, reuse the scratch document for typed values and embed the original fragment in an array.
@@ -145,3 +182,10 @@ rattle build --unproved --library-crates core --crate-name app --output ./test-a
 The fast test skips verification. A verified build must pass the contracts, theorem and typing steps for the libraries, then check the application's theorem and Linux verdict. Include [proofs/Lib.antt](proofs/Lib.antt) as `--antt Lib.antt=proofs/Lib.antt` in this library's theorem step. It selects the standard core tactic.
 
 The crate root uses plain Rattle. Modules marked `#![dialect(Rust)]` use runtime bounds and arithmetic checks, and integer casts there can truncate. The proof covers safety under the declared contracts. It allows panics and does not establish complete format correctness. Run the test program as a separate behavior check.
+
+The focused theorem and typing checks pass for
+`--only io-impl-ReaderStream --only grow-` with `--max-type-depth 12`.
+These checks cover reader bounds and the JSON output wrapper under
+Ravel's contracts. The full theorem still needs a proof of the scratch
+mapping in [parse_dynamic](src/read.rt). Ravel's underlying allocation
+and slice operations have separate proof obligations.

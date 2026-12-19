@@ -1,8 +1,13 @@
 #![dialect(Rust)]
 use crate::{Kind, Error};
 
+enum Output<'a, const M: usize> {
+    Fixed(&'a mut [u8; M]),
+    Growing(&'a mut crate::JsonBytes),
+}
+
 struct Writer<'a, const M: usize> {
-    buffer: &'a mut [u8; M],
+    buffer: Output<'a, M>,
     used: usize,
     full: bool,
 }
@@ -16,11 +21,16 @@ fn hex(value: u8) -> u8
 
 impl<'a, const M: usize> Writer<'a, M> {
     fn byte(&mut self, b: u8) {
-        if self.used == M {
-            self.full = true;
-            return;
+        if self.full { return; }
+        match &mut self.buffer {
+            Output::Fixed(bytes) => {
+                if self.used == M { self.full = true; return; }
+                bytes[self.used] = b;
+            }
+            Output::Growing(bytes) => {
+                if !bytes.push(b) { self.full = true; return; }
+            }
         }
-        self.buffer[self.used] = b;
         self.used += 1;
     }
 
@@ -66,7 +76,7 @@ pub fn quote<const N: usize, const M: usize>(
     if len > N { return Err(Error { offset: N, kind: Kind::Capacity }); }
     let at = ravel::utf8_error(input, len);
     if at != len { return Err(Error { offset: at, kind: Kind::InvalidUtf8 }); }
-    let mut writer = Writer { buffer: output, used: 0, full: false };
+    let mut writer = Writer { buffer: Output::Fixed(output), used: 0, full: false };
     writer.quoted(input, len);
     writer.finish()
 }
@@ -127,7 +137,7 @@ impl<'a, const M: usize> Writer<'a, M> {
 
 /// Emit compact JSON in object insertion order.
 pub fn write<const M: usize>(object: &ravel::Object, output: &mut [u8; M]) -> Result<usize, Error> {
-    let mut writer = Writer { buffer: output, used: 0, full: false };
+    let mut writer = Writer { buffer: Output::Fixed(output), used: 0, full: false };
     writer.byte(b'{');
     let mut i = 0usize;
     while i < object.len() {
@@ -173,7 +183,7 @@ pub struct Serializer<'a, const M: usize> {
 impl<'a, const M: usize> Serializer<'a, M> {
     pub fn new(output: &'a mut [u8; M]) -> Self {
         Serializer {
-            out: Writer { buffer: output, used: 0, full: false },
+            out: Writer { buffer: Output::Fixed(output), used: 0, full: false },
             frames: [Frame::ArrayStart; M],
             depth: 0, root: false, pretty: false,
         }
@@ -259,6 +269,21 @@ impl<'a, const M: usize> Serializer<'a, M> {
 }
 
 impl<'a, const M: usize> ravel::Serializer for Serializer<'a, M> {
+    fn serialize_scalar(&mut self, v: &ravel::DynamicValue<'_>) -> Result<(), ravel::Error> {
+        let text = v.is_string();
+        if !text && !v.is_number() { return Err(ravel::Error::TypeMismatch); }
+        if let Err(e) = self.prefix(text) { return Err(e); }
+        if text { self.out.byte(b'"'); }
+        let mut i = 0usize;
+        while i < ravel::Deserializer::len(v) && !self.out.full {
+            let b = match v.byte(i) { Ok(b) => b, Err(e) => return Err(e) };
+            if text { self.out.escaped(b); } else { self.out.byte(b); }
+            i += 1;
+        }
+        if text { self.out.byte(b'"'); }
+        self.check()
+    }
+
     fn serialize_unit(&mut self) -> Result<(), ravel::Error> { self.raw(b"null", 4) }
 
     fn serialize_bool(&mut self, value: bool) -> Result<(), ravel::Error> {
@@ -335,4 +360,22 @@ impl<'a, const M: usize> Serializer<'a, M> {
         }
         self.check()
     }
+}
+
+/// Serialize once with growing output and up to 128 open containers.
+pub fn to_bytes<T: ravel::Serialize>(value: &T) -> Result<crate::JsonBytes, Error> {
+    let mut bytes = crate::JsonBytes::new();
+    {
+        let mut s = Serializer::<128> {
+            out: Writer { buffer: Output::Growing(&mut bytes), used: 0, full: false },
+            frames: [Frame::ArrayStart; 128],
+            depth: 0, root: false, pretty: false,
+        };
+        match value.serialize(&mut s) {
+            Ok(()) => if let Err(e) = s.finish() { return Err(e); },
+            Err(ravel::Error::Capacity) => return Err(Error { offset: s.out.used, kind: Kind::Capacity }),
+            Err(e) => return Err(Error { offset: s.out.used, kind: Kind::Schema(e) }),
+        }
+    }
+    Ok(bytes)
 }
