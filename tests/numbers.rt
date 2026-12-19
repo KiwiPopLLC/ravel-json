@@ -12,6 +12,16 @@ fn same<const N: usize>(data: &[u8; 200], len: usize, want: &[u8; N]) -> bool {
 }
 
 pub fn run() -> u8 {
+    let cases = (0.000001f32, 0.000001f64, 10000000000000.0f32, 10000000000000.0f64);
+    let expected = b"[0.000001,1e-6,1e+13,10000000000000.0]";
+    let mut data = [0u8; 200];
+    let len = match to_writer(&cases, &mut data) { Ok(n) => n, _ => return 182 };
+    if !same(&data, len, expected) { return 183; }
+    let mut tree = Document::<6, 64>::new();
+    if let Err(_) = to_value(&cases, &mut tree) { return 184; }
+    let view = match tree.root() { Ok(v) => v, _ => return 185 };
+    let size = match to_writer(&view, &mut data) { Ok(n) => n, _ => return 186 };
+    if !same(&data, size, expected) { return 187; }
     let value = Sample {
         id: 340282366920938463463374607431768211455,
         delta: -170141183460469231731687303715884105727 - 1,
