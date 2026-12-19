@@ -65,6 +65,13 @@ the size of the document plus the cost of path lookup.
 `from_slice(input, len, &mut doc)` and its alias `from_str` decode any `ravel::Deserialize` type. The typed result owns its data. `from_value` and `to_value` convert between a document and a typed value. The [compiled examples](tests/general.rt) include nested tuples, optional fields and tagged results. The [enum fixtures](tests/buffers.rt) cover externally tagged tuple variants, malformed payloads and alternative input forms. For example, `{"Sample":[42,true]}` decodes to a named variant that serializes as `{"Sample":{"value":42,"ok":true}}`. These tests require the matching Ravel derive changes.
 The [derived client example](tests/derive.rt) combines `#[derive(Serialize, Deserialize, Drop)]` with `ravel::record!` for field renaming, missing defaults and skipped local state.
 
+A typed `char` accepts exactly one Unicode scalar, either literal or
+escaped. A paired UTF-16 surrogate escape counts as one scalar. An
+unpaired surrogate is a syntax error. Empty and multi-scalar strings
+produce data errors. Writers use the short JSON escapes for backspace,
+tab, newline, form feed and carriage return. Other control bytes below
+32 use lowercase hexadecimal escapes. See the [character tests](tests/general.rt).
+
 Call `to_writer(&value, output)` or `to_writer_pretty` on any `ravel::Serialize` type, including a borrowed subtree. The aliases `to_string` and `to_string_pretty` use the same borrowed UTF-8 output arrays. Read only the first `n` bytes on `Ok(n)`. Discard partial output on error. Pretty output uses two spaces per level. `Serializer::new` and `Serializer::pretty` support direct event writes. Call `finish()` after writing one balanced value. A serializer uses one frame slot per output byte of capacity.
 
 ## Owned numbers and buffered I/O

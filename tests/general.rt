@@ -12,6 +12,7 @@ fn same<const N: usize, const M: usize>(output: &[u8; N], n: usize, expected: &[
 }
 
 pub fn test() -> u8 {
+    let rc = characters(); if rc != 0 { return rc; }
     let code = collect(); if code != 0 { return code; }
     let code = binary(); if code != 0 { return code; }
     let result = keys();
@@ -262,4 +263,29 @@ fn collect() -> u8 {
     let n = match s.finish() { Ok(n) => n, _ => return 19 };
     if !same(&out, n, b"[[\"z\",\"a\"],[7,4],{\"z\":7},[7,4]]") { return 20; }
     0
+}
+
+fn scalar<const N: usize>(input: &[u8; N]) -> Result<char, Error> {
+    let mut doc = Document::<4, 64>::new();
+    ravel_json::from_slice(input, N, &mut doc)
+}
+
+fn characters() -> u8 {
+    match scalar(b"\"\\ud83d\\ude00\"") { Ok('\u{1f600}') => {}, _ => return 1 }
+    match scalar(b"\"\\u0000\"") { Ok('\0') => {}, _ => return 2 }
+    match scalar(b"\"\\ud800\"") { Err(e) => if !e.is_syntax() { return 3; }, _ => return 4 }
+    match scalar(b"\"\"") { Err(e) => if !e.is_data() { return 5; }, _ => return 6 }
+    match scalar(b"\"e\\u0301\"") { Err(e) => if !e.is_data() { return 7; }, _ => return 8 }
+    match scalar(b"\"abcdef\"") { Err(e) => if !e.is_data() { return 9; }, _ => return 10 }
+    match scalar(b"3") { Err(e) => if !e.is_data() { return 11; }, _ => return 12 }
+    let mut out = [0u8; 64];
+    let controls = ('\u{8}', '\t', '\n', '\u{c}', '\r', '\u{b}');
+    let n = match to_writer(&controls, &mut out) { Ok(n) => n, _ => return 13 };
+    if !same(&out, n, b"[\"\\b\",\"\\t\",\"\\n\",\"\\f\",\"\\r\",\"\\u000b\"]") { return 14; }
+    let mut doc = Document::<32, 64>::new();
+    let input = b"[\"a\",{\"x\":[false,null,3]},\"\\u20ac\"]";
+    let mut src = [0u8; 256];
+    let n = super::load(input, &mut src);
+    let parsed: Result<(char, ravel::IgnoredAny, char), Error> = ravel_json::from_slice(&src, n, &mut doc);
+    match parsed { Ok(('a', _, '\u{20ac}')) => 0, _ => 15 }
 }

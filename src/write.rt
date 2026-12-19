@@ -30,6 +30,10 @@ impl<'a, const M: usize> Writer<'a, M> {
             self.byte(b);
         } else if b < 32 {
             self.byte(b'\\');
+            let short = match b {
+                8 => b'b', 9 => b't', 10 => b'n', 12 => b'f', 13 => b'r', _ => 0u8,
+            };
+            if short != 0 { self.byte(short); return; }
             self.byte(b'u');
             self.byte(b'0');
             self.byte(b'0');

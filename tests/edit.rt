@@ -91,6 +91,6 @@ pub fn test() -> u8 {
     if !same(&out, b"true") { return 135; }
     if let Ok(_) = remove(&root, b"", 0, &mut out) { return 136; }
     if let Err(_) = json!(&mut out, ["a/b", "a\nb", "a\"b"]) { return 161; }
-    if !same(&out, b"[\"a/b\",\"a\\u000ab\",\"a\\\"b\"]") { return 162; }
+    if !same(&out, b"[\"a/b\",\"a\\nb\",\"a\\\"b\"]") { return 162; }
     0
 }
