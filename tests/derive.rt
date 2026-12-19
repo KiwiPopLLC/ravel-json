@@ -21,6 +21,7 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    let rc = hooks(); if rc != 0 { return rc; }
     let other = catch_all(); if other != 0 { return other; }
     let mixed = partial(); if mixed != 0 { return mixed; }
     let rc = tuple_fields(); if rc != 0 { return rc; }
@@ -1092,4 +1093,48 @@ fn catch_all() -> u8 {
     if !encoded::<AdjacentOther, _, _>(b"{\"c\":7,\"t\":\"new\"}", b"") { return 223; }
     if !encoded::<AdjacentOther, _, _>(b"{\"t\":\"Known\",\"c\":null}", b"") { return 224; }
     0
+}
+
+fn encode_slot<S: ravel::Serializer>(n: &u8, out: &mut S) -> Result<(), ravel::Error> {
+    if *n == 255 { return Err(ravel::Error::TypeMismatch); }
+    out.serialize_u8(*n + 1)
+}
+
+fn decode_slot<D: ravel::Deserializer>(input: &D) -> Result<u8, ravel::Error> {
+    match input.deserialize_value::<u8>() {
+        Ok(0) => Err(ravel::Error::TypeMismatch),
+        Ok(n) => Ok(n - 1), Err(e) => Err(e),
+    }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "camelCase", deny_unknown_fields)]
+    struct Slots {
+        #[ravel(serialize_with = encode_slot, deserialize_with = decode_slot, alias = "x")]
+        first_slot: u8,
+        #[ravel(deserialize_with = decode_slot, rename = "y", default = 8)]
+        next: u8,
+        #[ravel(serialize_with = encode_slot, default = 7)]
+        third: u8,
+    }
+}
+
+fn slots<const N: usize, const M: usize>(src: &[u8; N], dst: &[u8; M]) -> bool {
+    encoded::<Slots, N, M>(src, dst)
+}
+
+fn hooks() -> u8 {
+    if !slots(b"{\"x\":1}", b"{\"firstSlot\":1,\"y\":8,\"third\":8}") { return 1; }
+    if !slots(b"[255,1,0]", b"{\"firstSlot\":255,\"y\":0,\"third\":1}") { return 2; }
+    if !slots(b"{\"firstSlot\":1,\"x\":2}", b"") || !slots(b"{}", b"") { return 3; }
+    if !slots(b"{\"x\":1,\"other\":1}", b"") || !slots(b"[1,null]", b"") { return 4; }
+    let mut doc = Document::<32, 128>::new();
+    match from_slice::<Slots, 7, 32, 128>(b"{\"x\":0}", 7, &mut doc) {
+        Err(e) => if !e.is_data() || e.path().len() != 1 || e.path().as_bytes()[0] != 120 { return 5; },
+        Ok(_) => return 6,
+    }
+    let mut buf = [0u8; 64];
+    match to_writer(&Slots { first_slot: 255, next: 0, third: 0 }, &mut buf) {
+        Err(e) => if e.is_data() { 0 } else { 7 }, Ok(_) => 8,
+    }
 }

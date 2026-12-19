@@ -111,6 +111,12 @@ operate in place. See the [nested edit tests](tests/edit.rt).
 `from_slice(input, len, &mut doc)` and its alias `from_str` decode any `ravel::Deserialize` type. The typed result owns its data. `from_value` and `to_value` convert between a document and a typed value. The [compiled examples](tests/general.rt) include nested tuples, optional fields and tagged results. The [enum fixtures](tests/buffers.rt) cover externally tagged tuple variants, malformed payloads and alternative input forms. For example, `{"Sample":[42,true]}` decodes to a named variant that serializes as `{"Sample":{"value":42,"ok":true}}`. These tests require the matching Ravel derive changes.
 The [derived client example](tests/derive.rt) combines `#[derive(Serialize, Deserialize, Drop)]` with `ravel::record!` for field renaming, missing defaults and skipped local state.
 
+The [slot example](tests/derive.rt) combines Ravel's `serialize_with`
+and `deserialize_with` hooks to translate between zero-based indices
+and one-based wire values. It also tests each direction independently.
+Errors returned by the hooks are data errors. Discard partial output
+if an encoder fails.
+
 To borrow typed fields, use `from_slice_borrowed` or `from_str_borrowed`.
 The parser decodes escapes into the document. Returned fields borrow
 that document, so the original input may go out of scope. This matches

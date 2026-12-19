@@ -60,7 +60,19 @@ collisions, a 90-element array and a 310-byte string matched. The
 floats. Use the matching Ravel revision with native string serialization
 and `Document::deduplicate_keys()`.
 
+[Custom field hooks](tests/derive.rt) follow Serde's
+[annotation tests](https://github.com/serde-rs/serde/blob/0233d417233589e5429d6235cacdb93d738d543a/test_suite/tests/test_annotations.rs#L1080).
+Across 1,593 JSON inputs the ports matched Rust's decode rejection,
+encode rejection or exact output bytes. Cases included positional
+records, aliases, unknown and duplicate fields, missing values, nulls
+and integer boundaries. The comparison used a required one-based index,
+a decode-only field and an encode-only field.
+
 ## Remaining differences
+
+* Field hooks take function identifiers on owned named records. Tuple
+  and enum fields, module paths and Serde's combined `with` attribute
+  are unsupported for these hooks.
 
 * `json!` takes caller storage and returns a result. Keys fit 256 bytes.
   Complex key expressions require parentheses. Mixed expressions can
