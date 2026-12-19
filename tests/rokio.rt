@@ -32,6 +32,7 @@ async fn round_trip(file: &mut File) -> u8 {
 }
 
 async fn run() -> u8 {
+    match rokio::time::timeout(1000, memory()).await { Ok(0) => {}, Ok(n) => return n, _ => return 39 }
     let rc = partial().await;
     if rc != 0 { return rc; }
     let name = b".ravel-json-test.tmp";
@@ -95,4 +96,39 @@ async fn partial() -> u8 {
     io.at = 0;
     let result: Result<u32, Error> = from_reader(&mut io, &mut bytes, &mut doc).await;
     match result { Ok(12345) => 0, _ => 24 }
+}
+
+async fn send(mut stream: rokio::io::DuplexStream) -> u8 {
+    use rokio::io::AsyncWriteExt;
+    let item = Item { id: 42, ok: true };
+    let mut bytes = [0u8; 64];
+    if let Err(_) = to_writer(&mut stream, &item, &mut bytes).await { return 30; }
+    if let Err(_) = stream.shutdown().await { return 31; }
+    let mut doc = Document::<16, 64>::new();
+    let reply: Result<u32, Error> = from_reader(&mut stream, &mut bytes, &mut doc).await;
+    match reply { Ok(43) => 0, _ => 32 }
+}
+
+async fn respond(mut stream: rokio::io::DuplexStream) -> u8 {
+    let mut bytes = [0u8; 64];
+    let mut doc = Document::<16, 64>::new();
+    let request: Result<Item, Error> = from_reader(&mut stream, &mut bytes, &mut doc).await;
+    let item = match request { Ok(v) => v, _ => return 33 };
+    if !item.ok { return 34; }
+    match to_writer(&mut stream, &(item.id + 1), &mut bytes).await { Ok(_) => 0, _ => 35 }
+}
+
+async fn memory() -> u8 {
+    let (a, b) = match rokio::io::duplex(1) { Ok(v) => v, _ => return 36 };
+    match rokio::future::join(send(a), respond(b)).await {
+        (0, code) => if code != 0 { return code; }, (code, _) => return code,
+    }
+    let mut writer = {
+        let (reader, tx) = match rokio::io::simplex(4) { Ok(v) => v, _ => return 37 };
+        tx
+    };
+    let mut bytes = [0u8; 8];
+    match to_writer(&mut writer, &7u32, &mut bytes).await {
+        Err(Error { kind: Kind::Io(-32), offset: 0 }) => 0, _ => 38,
+    }
 }

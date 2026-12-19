@@ -220,3 +220,10 @@ on input and only `newId` is emitted. Supplying both is an error.
 Arrays use declaration order and omit skipped fields. An optional field
 can be absent in an object. In an array, supply null in its position
 unless the field has an explicit default.
+
+The [Rokio tests](tests/rokio.rt) include a JSON request and response
+over a one-byte `rokio::io::duplex` channel. The sender closes its write
+direction after the request to signal EOF and then reads the response.
+The tests also check that a disconnected reader produces
+`Kind::Io(-32)` at byte zero. These examples require Rokio's in-memory
+stream APIs.
