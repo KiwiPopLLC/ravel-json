@@ -21,6 +21,12 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    if !checked(b"{\"id\":7}", b"{\"key\":7}") { return 201; }
+    if !checked(b"[7]", b"{\"key\":7}") { return 202; }
+    if !checked(b"{\"id\":7,\"key\":7}", b"") { return 203; }
+    if !checked(b"{\"id\":7,\"x\":1}", b"") { return 204; }
+    if !checked(b"{\"key\":{\"value\":7}}", b"") { return 205; }
+    if !checked(b"{\"k\\u0065y\":7}", b"{\"key\":7}") { return 206; }
     let tagged = tags();
     if tagged != 0 { return tagged; }
     let code = untagged();
@@ -294,4 +300,17 @@ ravel::record! {
 
 fn internal<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M]) -> bool {
     encoded::<Action, N, M>(bytes, expected)
+}
+
+ravel::record! {
+    #[ravel(transparent)]
+    struct Identifier { value: u8 }
+}
+ravel::record! {
+    #[ravel(deny_unknown_fields)]
+    struct Checked { #[ravel(rename = "key", alias = "id")] id: Identifier }
+}
+
+fn checked<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M]) -> bool {
+    encoded::<Checked, N, M>(bytes, expected)
 }
