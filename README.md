@@ -369,3 +369,9 @@ to check for errors from the final file transfer. For earlier failures,
 the JSON I/O error offset counts bytes accepted by the writer. The
 [adapter tests](tests/rokio.rt) exercise three-byte file transfers and a
 deferred write error using Rokio's `File::set_max_buf_size`.
+
+Custom `Serialize` implementations can call `serializer.collect_str(self)`
+with Ravel's `ser::Display`. The same quoting rules apply in object keys
+and values. The formatting limit is 4096 UTF-8 bytes before JSON escaping.
+See `tests/general.rt` for a formatted key and nested tuple and struct
+variants using `end_variant()`.

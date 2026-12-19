@@ -12,6 +12,7 @@ fn same<const N: usize, const M: usize>(output: &[u8; N], n: usize, expected: &[
 }
 
 pub fn test() -> u8 {
+    let rc = formatted(); if rc != 0 { return rc; }
     let rc = characters(); if rc != 0 { return rc; }
     let code = collect(); if code != 0 { return code; }
     let code = binary(); if code != 0 { return code; }
@@ -288,4 +289,39 @@ fn characters() -> u8 {
     let n = super::load(input, &mut src);
     let parsed: Result<(char, ravel::IgnoredAny, char), Error> = ravel_json::from_slice(&src, n, &mut doc);
     match parsed { Ok(('a', _, '\u{20ac}')) => 0, _ => 15 }
+}
+
+#[derive(Drop)]
+struct Label {}
+impl ravel::ser::Display for Label {
+    fn fmt(&self, f: &mut ravel::ser::Formatter) -> Result<(), ravel::Error> {
+        if let Err(e) = f.write_str(b"a\"\n", 3) { return Err(e); }
+        if let Err(e) = f.write(&-42i32) { return Err(e); }
+        f.write(&false)
+    }
+}
+impl ravel::Serialize for Label {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), ravel::Error> { s.collect_str(self) }
+}
+
+fn formatted() -> u8 {
+    let mut out = [0u8; 128];
+    let mut s = ravel_json::Serializer::new(&mut out);
+    if let Err(_) = s.serialize_tuple_variant(b"Pair", 4) { return 50; }
+    if let Err(_) = s.serialize_element(&Label {}) { return 51; }
+    if let Err(_) = s.serialize_struct_variant(b"Item", 4) { return 52; }
+    if let Err(_) = s.serialize_field(b"key", &Label {}) { return 53; }
+    if let Err(_) = s.end_variant() { return 54; }
+    if let Err(_) = s.end_variant() { return 55; }
+    let n = match s.finish() { Ok(n) => n, _ => return 56 };
+    if !same(&out, n, b"{\"Pair\":[\"a\\\"\\n-42false\",{\"Item\":{\"key\":\"a\\\"\\n-42false\"}}]}") { return 57; }
+    let mut s = ravel_json::Serializer::new(&mut out);
+    if let Err(_) = s.serialize_map() { return 58; }
+    if let Err(_) = s.serialize_entry(&Label {}, &true) { return 59; }
+    if let Err(_) = s.end() { return 60; }
+    let n = match s.finish() { Ok(n) => n, _ => return 61 };
+    if !same(&out, n, b"{\"a\\\"\\n-42false\":true}") { return 62; }
+    let mut tiny = [0u8; 2];
+    if let Ok(_) = to_writer(&Label {}, &mut tiny) { return 63; }
+    0
 }
