@@ -55,9 +55,13 @@ use ravel::Deserialize;
 
 #[derive(Deserialize, Copy)]
 struct Leaf { id: u8 }
+impl Clone for Leaf { fn clone(&self) -> Self { *self } }
+
 
 #[derive(Deserialize, Copy)]
 struct Request { rows: ravel::Sequence<Leaf, 4> }
+impl Clone for Request { fn clone(&self) -> Self { *self } }
+
 
 fn nested<const N: usize, const M: usize>(buf: &[u8; N], path: &[u8; M], line: usize, col: usize) -> bool {
     let mut doc = Document::<64, 128>::new();
@@ -91,11 +95,11 @@ fn iterator() -> u8 {
     let mut doc = Document::<32, 64>::new();
     let de = match ravel_json::Deserializer::from_slice(input, 32) { Ok(d) => d, _ => return 171 };
     let mut it = de.into_iter::<Request,32,64>(&mut doc);
-    match it.next() { core::Option::Some(Ok(_)) => {}, _ => return 172 }
+    match it.next() { core::option::Option::Some(Ok(_)) => {}, _ => return 172 }
     match it.next() {
-        core::Option::Some(Err(e)) => if e.path().len() != 10 || e.line() != 2 || e.column() != 17 { return 173; },
+        core::option::Option::Some(Err(e)) => if e.path().len() != 10 || e.line() != 2 || e.column() != 17 { return 173; },
         _ => return 174,
     }
     if it.byte_offset() != 12 { return 175; }
-    match it.next() { core::Option::None => 0, _ => 176 }
+    match it.next() { core::option::Option::None => 0, _ => 176 }
 }

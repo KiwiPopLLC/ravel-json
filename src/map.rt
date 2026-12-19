@@ -1,11 +1,11 @@
 //! Mutable typed JSON objects with serde_json's preserve_order semantics.
 use ravel::{Text, Sequence, Error, Serialize, Serializer, Deserialize, Deserializer, Kind};
-use core::Option::{Some, None};
+use core::option::Option::{Some, None};
 
 #[derive(Copy)]
 pub struct Map<T, const N: usize> { pairs: Sequence<(Text, T), N> }
 
-impl<T: core::Copy, const N: usize> Map<T, N> {
+impl<T: core::marker::Copy, const N: usize> Map<T, N> {
     pub fn new() -> Self { Map { pairs: Sequence::new() } }
     pub fn len(&self) -> usize { self.pairs.len() }
     pub fn is_empty(&self) -> bool { self.pairs.is_empty() }
@@ -24,21 +24,21 @@ impl<T: core::Copy, const N: usize> Map<T, N> {
 
     pub fn contains_key(&self, key: &Text) -> bool { self.index(key) < self.len() }
 
-    pub fn get_key_value(&self, key: &Text) -> core::Option<&(Text, T)> {
+    pub fn get_key_value(&self, key: &Text) -> core::option::Option<&(Text, T)> {
         match self.pairs.get(self.index(key)) { Ok(pair) => Some(pair), _ => None }
     }
 
-    pub fn get(&self, key: &Text) -> core::Option<&T> {
+    pub fn get(&self, key: &Text) -> core::option::Option<&T> {
         match self.get_key_value(key) { Some(pair) => Some(&pair.1), None => None }
     }
 
-    pub fn get_mut(&mut self, key: &Text) -> core::Option<&mut T> {
+    pub fn get_mut(&mut self, key: &Text) -> core::option::Option<&mut T> {
         let at = self.index(key);
         match self.pairs.get_mut(at) { Ok(pair) => Some(&mut pair.1), _ => None }
     }
 
     /// Replacing an existing member never needs another slot.
-    pub fn insert(&mut self, key: Text, value: T) -> Result<core::Option<T>, Error> {
+    pub fn insert(&mut self, key: Text, value: T) -> Result<core::option::Option<T>, Error> {
         let at = self.index(&key);
         if at < self.len() {
             let pair = match self.pairs.get_mut(at) { Ok(v) => v, Err(e) => return Err(e) };
@@ -49,24 +49,24 @@ impl<T: core::Copy, const N: usize> Map<T, N> {
         match self.pairs.push((key, value)) { Ok(()) => Ok(None), Err(e) => Err(e) }
     }
 
-    pub fn swap_remove_entry(&mut self, key: &Text) -> core::Option<(Text, T)> {
+    pub fn swap_remove_entry(&mut self, key: &Text) -> core::option::Option<(Text, T)> {
         let at = self.index(key);
         match self.pairs.swap_remove(at) { Ok(pair) => Some(pair), _ => None }
     }
-    pub fn shift_remove_entry(&mut self, key: &Text) -> core::Option<(Text, T)> {
+    pub fn shift_remove_entry(&mut self, key: &Text) -> core::option::Option<(Text, T)> {
         let at = self.index(key);
         match self.pairs.remove(at) { Ok(pair) => Some(pair), _ => None }
     }
-    pub fn remove_entry(&mut self, key: &Text) -> core::Option<(Text, T)> {
+    pub fn remove_entry(&mut self, key: &Text) -> core::option::Option<(Text, T)> {
         self.swap_remove_entry(key)
     }
-    pub fn swap_remove(&mut self, key: &Text) -> core::Option<T> {
+    pub fn swap_remove(&mut self, key: &Text) -> core::option::Option<T> {
         match self.swap_remove_entry(key) { Some(pair) => Some(pair.1), None => None }
     }
-    pub fn shift_remove(&mut self, key: &Text) -> core::Option<T> {
+    pub fn shift_remove(&mut self, key: &Text) -> core::option::Option<T> {
         match self.shift_remove_entry(key) { Some(pair) => Some(pair.1), None => None }
     }
-    pub fn remove(&mut self, key: &Text) -> core::Option<T> { self.swap_remove(key) }
+    pub fn remove(&mut self, key: &Text) -> core::option::Option<T> { self.swap_remove(key) }
 
     pub fn iter(&self) -> Iter<'_, T, N> {
         Iter { map: self, front: 0, back: self.len() }
@@ -94,21 +94,21 @@ pub struct Iter<'a, T, const N: usize> {
     back: usize,
 }
 
-impl<'a, T: core::Copy, const N: usize> Iter<'a, T, N> {
+impl<'a, T: core::marker::Copy, const N: usize> Iter<'a, T, N> {
     pub fn len(&self) -> usize { self.back - self.front }
-    pub fn next(&mut self) -> core::Option<&'a (Text, T)> {
+    pub fn next(&mut self) -> core::option::Option<&'a (Text, T)> {
         if self.front == self.back { return None; }
         self.front += 1;
         match self.map.pairs.get(self.front - 1) { Ok(pair) => Some(pair), _ => None }
     }
-    pub fn next_back(&mut self) -> core::Option<&'a (Text, T)> {
+    pub fn next_back(&mut self) -> core::option::Option<&'a (Text, T)> {
         if self.front == self.back { return None; }
         self.back -= 1;
         match self.map.pairs.get(self.back) { Ok(pair) => Some(pair), _ => None }
     }
 }
 
-impl<T: Serialize + core::Copy, const N: usize> Serialize for Map<T, N> {
+impl<T: Serialize + core::marker::Copy, const N: usize> Serialize for Map<T, N> {
     fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
         out.collect_map(self.iter())
     }
@@ -122,7 +122,7 @@ impl<T: Serialize + core::Copy, const N: usize> Serialize for Map<T, N> {
     }
 }
 
-impl<T: Deserialize + core::Copy, const N: usize> Deserialize for Map<T, N> {
+impl<T: Deserialize + core::marker::Copy, const N: usize> Deserialize for Map<T, N> {
     fn deserialize_flat<D: Deserializer, Owner: Deserialize>(input: &D) -> Result<Self, Error> {
         match input.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
         let mut map = Map::<T, N>::new();
@@ -157,8 +157,8 @@ fn before(left: &Text, right: &Text) -> bool {
     left.len() < right.len()
 }
 
-impl<T: core::Copy, const N: usize> Map<T, N> {
-    pub fn shift_insert(&mut self, index: usize, key: Text, value: T) -> Result<core::Option<T>, Error> {
+impl<T: core::marker::Copy, const N: usize> Map<T, N> {
+    pub fn shift_insert(&mut self, index: usize, key: Text, value: T) -> Result<core::option::Option<T>, Error> {
         let old = self.index(&key);
         if index > self.len() || (old < self.len() && index == self.len()) {
             return Err(Error::Index);
@@ -223,7 +223,7 @@ pub struct VacantEntry<'a, T, const N: usize> { map: &'a mut Map<T, N>, key: Tex
 #[derive(Drop)]
 pub struct OccupiedEntry<'a, T, const N: usize> { map: &'a mut Map<T, N>, key: Text, at: usize }
 
-impl<'a, T: core::Copy, const N: usize> Entry<'a, T, N> {
+impl<'a, T: core::marker::Copy, const N: usize> Entry<'a, T, N> {
     pub fn key(&self) -> &Text {
         match self { Entry::Occupied(e) => e.key(), Entry::Vacant(e) => e.key() }
     }
@@ -254,7 +254,7 @@ impl<'a, T: core::Copy, const N: usize> Entry<'a, T, N> {
     }
 }
 
-impl<'a, T: core::Copy, const N: usize> VacantEntry<'a, T, N> {
+impl<'a, T: core::marker::Copy, const N: usize> VacantEntry<'a, T, N> {
     pub fn key(&self) -> &Text { &self.key }
     pub fn insert(self, value: T) -> Result<&'a mut T, Error> {
         let map = self.map;
@@ -264,7 +264,7 @@ impl<'a, T: core::Copy, const N: usize> VacantEntry<'a, T, N> {
     }
 }
 
-impl<'a, T: core::Copy, const N: usize> OccupiedEntry<'a, T, N> {
+impl<'a, T: core::marker::Copy, const N: usize> OccupiedEntry<'a, T, N> {
     pub fn key(&self) -> &Text { &self.key }
     pub fn get(&self) -> Result<&T, Error> {
         match self.map.pairs.get(self.at) { Ok(pair) => Ok(&pair.1), Err(e) => Err(e) }
@@ -314,21 +314,21 @@ macro_rules! projection {
         #[derive(Drop)]
         pub struct $name<'a, T, const N: usize> { inner: Iter<'a, T, N> }
 
-        impl<T: core::Copy, const N: usize> Map<T, N> {
+        impl<T: core::marker::Copy, const N: usize> Map<T, N> {
             pub fn $method(&self) -> $name<'_, T, N> { $name { inner: self.iter() } }
         }
 
-        impl<'a, T: core::Copy, const N: usize> ravel::ser::Iterator for $name<'a, T, N> {
+        impl<'a, T: core::marker::Copy, const N: usize> ravel::ser::Iterator for $name<'a, T, N> {
             type Item = &'a $item;
-            fn next(&mut self) -> core::Option<Self::Item> { $name::next(self) }
+            fn next(&mut self) -> core::option::Option<Self::Item> { $name::next(self) }
         }
 
-        impl<'a, T: core::Copy, const N: usize> $name<'a, T, N> {
+        impl<'a, T: core::marker::Copy, const N: usize> $name<'a, T, N> {
             pub fn len(&self) -> usize { self.inner.len() }
-            pub fn next(&mut self) -> core::Option<&'a $item> {
+            pub fn next(&mut self) -> core::option::Option<&'a $item> {
                 match self.inner.next() { Some(pair) => Some(&pair.$index), None => None }
             }
-            pub fn next_back(&mut self) -> core::Option<&'a $item> {
+            pub fn next_back(&mut self) -> core::option::Option<&'a $item> {
                 match self.inner.next_back() { Some(pair) => Some(&pair.$index), None => None }
             }
         }
@@ -352,7 +352,7 @@ pub struct ValuesMut<'a, T, const N: usize> { inner: IterMut<'a, T, N> }
 #[derive(Copy)]
 pub struct IntoValues<T, const N: usize> { map: Map<T, N>, front: usize, back: usize }
 
-impl<T: core::Copy, const N: usize> Map<T, N> {
+impl<T: core::marker::Copy, const N: usize> Map<T, N> {
     pub fn iter_mut(&mut self) -> IterMut<'_, T, N> {
         let back = self.len();
         IterMut { map: self, front: 0, back }
@@ -367,24 +367,24 @@ impl<T: core::Copy, const N: usize> Map<T, N> {
     }
 }
 
-impl<'a, T: core::Copy, const N: usize> IterMut<'a, T, N> {
+impl<'a, T: core::marker::Copy, const N: usize> IterMut<'a, T, N> {
     pub fn len(&self) -> usize { self.back - self.front }
 
-    fn item(&mut self, at: usize) -> core::Option<(&Text, &mut T)> {
+    fn item(&mut self, at: usize) -> core::option::Option<(&Text, &mut T)> {
         match self.map.pairs.get_mut(at) {
             Ok(pair) => Some((&pair.0, &mut pair.1)),
             Err(_) => None,
         }
     }
 
-    pub fn next(&mut self) -> core::Option<(&Text, &mut T)> {
+    pub fn next(&mut self) -> core::option::Option<(&Text, &mut T)> {
         if self.front == self.back { return None; }
         let at = self.front;
         self.front += 1;
         self.item(at)
     }
 
-    pub fn next_back(&mut self) -> core::Option<(&Text, &mut T)> {
+    pub fn next_back(&mut self) -> core::option::Option<(&Text, &mut T)> {
         if self.front == self.back { return None; }
         self.back -= 1;
         let at = self.back;
@@ -392,25 +392,25 @@ impl<'a, T: core::Copy, const N: usize> IterMut<'a, T, N> {
     }
 }
 
-impl<'a, T: core::Copy, const N: usize> ValuesMut<'a, T, N> {
+impl<'a, T: core::marker::Copy, const N: usize> ValuesMut<'a, T, N> {
     pub fn len(&self) -> usize { self.inner.len() }
-    pub fn next(&mut self) -> core::Option<&mut T> {
+    pub fn next(&mut self) -> core::option::Option<&mut T> {
         match self.inner.next() { Some(pair) => Some(pair.1), None => None }
     }
-    pub fn next_back(&mut self) -> core::Option<&mut T> {
+    pub fn next_back(&mut self) -> core::option::Option<&mut T> {
         match self.inner.next_back() { Some(pair) => Some(pair.1), None => None }
     }
 }
 
-impl<T: core::Copy, const N: usize> IntoValues<T, N> {
+impl<T: core::marker::Copy, const N: usize> IntoValues<T, N> {
     pub fn len(&self) -> usize { self.back - self.front }
-    pub fn next(&mut self) -> core::Option<T> {
+    pub fn next(&mut self) -> core::option::Option<T> {
         if self.front == self.back { return None; }
         let at = self.front;
         self.front += 1;
         match self.map.pairs.get(at) { Ok(pair) => Some(pair.1), Err(_) => None }
     }
-    pub fn next_back(&mut self) -> core::Option<T> {
+    pub fn next_back(&mut self) -> core::option::Option<T> {
         if self.front == self.back { return None; }
         self.back -= 1;
         match self.map.pairs.get(self.back) { Ok(pair) => Some(pair.1), Err(_) => None }
@@ -419,9 +419,9 @@ impl<T: core::Copy, const N: usize> IntoValues<T, N> {
 
 // Keep the inherent next() returning a borrowed pair for existing callers.
 // Serde's collect_map consumes a tuple of two independently borrowed items.
-impl<'a, T: core::Copy, const N: usize> ravel::ser::Iterator for Iter<'a, T, N> {
+impl<'a, T: core::marker::Copy, const N: usize> ravel::ser::Iterator for Iter<'a, T, N> {
     type Item = (&'a Text, &'a T);
-    fn next(&mut self) -> core::Option<Self::Item> {
+    fn next(&mut self) -> core::option::Option<Self::Item> {
         match Iter::next(self) {
             Some(pair) => Some((&pair.0, &pair.1)),
             None => None,
@@ -429,7 +429,15 @@ impl<'a, T: core::Copy, const N: usize> ravel::ser::Iterator for Iter<'a, T, N> 
     }
 }
 
-impl<T: core::Copy, const N: usize> ravel::ser::Iterator for IntoValues<T, N> {
+impl<T: core::marker::Copy, const N: usize> ravel::ser::Iterator for IntoValues<T, N> {
     type Item = T;
-    fn next(&mut self) -> core::Option<Self::Item> { IntoValues::next(self) }
+    fn next(&mut self) -> core::option::Option<Self::Item> { IntoValues::next(self) }
+}
+
+impl<T: core::marker::Copy, const N: usize> Clone for Map<T, N> {
+    fn clone(&self) -> Self { *self }
+}
+
+impl<T: core::marker::Copy, const N: usize> Clone for IntoValues<T, N> {
+    fn clone(&self) -> Self { *self }
 }

@@ -1,3 +1,4 @@
+#![dialect(Rust)]
 //! Iterative parsing for typed records and dynamic trees. Nesting never
 //! consumes the machine stack. All offsets refer to the original input.
 use crate::location::Reason;
@@ -680,20 +681,20 @@ pub struct TypedStream<'a, 'b, T, const N: usize, const E: usize, const B: usize
 impl<'a, 'b, T, const N: usize, const E: usize, const B: usize> TypedStream<'a, 'b, T, N, E, B> {
     pub fn byte_offset(&self) -> usize { self.stream.byte_offset() }
 
-    pub fn next(&mut self) -> core::Option<Result<T, Error>> {
-        if self.stream.failed { return core::Option::None; }
+    pub fn next(&mut self) -> core::option::Option<Result<T, Error>> {
+        if self.stream.failed { return core::option::Option::None; }
         self.stream.reader.space();
         let start = self.stream.reader.pos;
         match self.stream.next(self.doc) {
-            Ok(false) => core::Option::None,
-            Err(e) => core::Option::Some(Err(e)),
+            Ok(false) => core::option::Option::None,
+            Err(e) => core::option::Option::Some(Err(e)),
             Ok(true) => match (self.decode)(self.doc) {
-                Ok(v) => core::Option::Some(Ok(v)),
+                Ok(v) => core::option::Option::Some(Ok(v)),
                 Err(e) => {
                     let offset = self.stream.offset;
                     self.stream.failed = true;
                     self.stream.offset = start;
-                    core::Option::Some(Err(schema(self.stream.reader.input, start, offset, e)))
+                    core::option::Option::Some(Err(schema(self.stream.reader.input, start, offset, e)))
                 }
             }
         }

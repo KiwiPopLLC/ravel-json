@@ -79,7 +79,7 @@ impl<'a, W: AsyncWrite, const N: usize> Future for Write<'a, W, N> {
     fn finish(pin self) {}
 }
 
-pub async fn to_writer<W: AsyncWrite, T: Serialize, const N: usize>(
+pub async fn to_writer<W: AsyncWrite, T: Serialize + Drop, const N: usize>(
     output: &mut W, value: &T, bytes: &mut [u8; N],
 ) -> Result<(), Error> {
     let len = match ravel_json::to_writer(value, bytes) { Ok(n) => n, Err(e) => return Err(e) };
@@ -87,7 +87,7 @@ pub async fn to_writer<W: AsyncWrite, T: Serialize, const N: usize>(
     write.await
 }
 
-pub async fn to_writer_pretty<W: AsyncWrite, T: Serialize, const N: usize>(
+pub async fn to_writer_pretty<W: AsyncWrite, T: Serialize + Drop, const N: usize>(
     output: &mut W, value: &T, bytes: &mut [u8; N],
 ) -> Result<(), Error> {
     let len = match ravel_json::to_writer_pretty(value, bytes) { Ok(n) => n, Err(e) => return Err(e) };

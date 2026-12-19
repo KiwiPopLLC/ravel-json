@@ -1,3 +1,4 @@
+use ravel::DeserializerExt;
 use ravel::{Deserialize, Serialize};
 use ravel_json::{Number, Error, Kind, Category, Document, from_reader, to_vec, to_vec_pretty, Buffer};
 use ravel_json::io::{Read, Write};

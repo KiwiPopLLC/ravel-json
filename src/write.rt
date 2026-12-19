@@ -1,3 +1,4 @@
+#![dialect(Rust)]
 use crate::{Kind, Error};
 
 #[derive(Drop)]
@@ -163,6 +164,8 @@ pub fn encode<T: ravel::Encode, const M: usize>(value: &T, output: &mut [u8; M])
 
 #[derive(Copy)]
 enum Frame { ArrayStart, ArrayNext, ObjectStart, ObjectNext, Value }
+impl Clone for Frame { fn clone(&self) -> Self { *self } }
+
 
 /// A direct serializer. Every open frame accounts for at least one
 /// output byte, so M bounds both the encoded size and nesting depth.

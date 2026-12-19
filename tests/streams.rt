@@ -96,11 +96,11 @@ fn typed() -> u8 {
     };
     match de.deserialize::<u8, 8, 32>(&mut doc) { Ok(1) => {}, _ => return 224 }
     let mut it = de.into_iter::<u8, 8, 32>(&mut doc);
-    match it.next() { core::Option::Some(Ok(2)) => {}, _ => return 225 }
+    match it.next() { core::option::Option::Some(Ok(2)) => {}, _ => return 225 }
     if it.byte_offset() != 3 { return 226; }
-    match it.next() { core::Option::Some(Err(e)) => if !e.is_data() { return 227; }, _ => return 228 }
+    match it.next() { core::option::Option::Some(Err(e)) => if !e.is_data() { return 227; }, _ => return 228 }
     if it.byte_offset() != 5 { return 229; }
-    match it.next() { core::Option::None => 0, _ => 230 }
+    match it.next() { core::option::Option::None => 0, _ => 230 }
 }
 
 fn owned() -> u8 {

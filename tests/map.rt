@@ -1,5 +1,5 @@
 use ravel_json::map::Entry;
-use core::Option::{Some, None};
+use core::option::Option::{Some, None};
 use ravel::{Text, Error};
 use ravel_json::{Map, Document, from_slice, to_writer};
 

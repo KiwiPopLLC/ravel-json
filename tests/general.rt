@@ -1,3 +1,4 @@
+use ravel::{SerializerExt, DeserializerExt};
 use ravel::{Deserializer, Serializer, Optional};
 use ravel_json::{Document, Error, Kind, parse_value, pointer, to_writer, to_writer_pretty, StreamDeserializer};
 
@@ -211,11 +212,11 @@ fn binary() -> u8 {
 struct Pairs { at: u32 }
 impl ravel::ser::Iterator for Pairs {
     type Item = (i32, [u32; 2]);
-    fn next(&mut self) -> core::Option<Self::Item> {
-        if self.at >= 3 { return core::Option::None; }
+    fn next(&mut self) -> core::option::Option<Self::Item> {
+        if self.at >= 3 { return core::option::Option::None; }
         let key = if self.at == 1 { 5i32 } else { -3i32 };
         self.at += 1;
-        core::Option::Some((key, [self.at, self.at + 1]))
+        core::option::Option::Some((key, [self.at, self.at + 1]))
     }
 }
 
@@ -223,10 +224,10 @@ impl ravel::ser::Iterator for Pairs {
 struct BadKeys { at: u32 }
 impl ravel::ser::Iterator for BadKeys {
     type Item = ([u32; 2], bool);
-    fn next(&mut self) -> core::Option<Self::Item> {
-        if self.at == 3 { return core::Option::None; }
+    fn next(&mut self) -> core::option::Option<Self::Item> {
+        if self.at == 3 { return core::option::Option::None; }
         self.at += 1;
-        core::Option::Some(([self.at, 0], true))
+        core::option::Option::Some(([self.at, 0], true))
     }
 }
 

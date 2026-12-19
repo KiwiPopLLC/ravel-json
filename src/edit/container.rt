@@ -2,7 +2,7 @@
 //! selected container in scratch storage before committing the full tree.
 use super::{ValueMut, commit, copy_range, model};
 use crate::{Document, Error, Value};
-use core::Option::{self, Some, None};
+use core::option::Option::{self, Some, None};
 use ravel::{Slot, Serialize, Serializer, Deserializer};
 
 #[derive(Drop)]

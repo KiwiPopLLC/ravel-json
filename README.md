@@ -4,6 +4,8 @@ A JSON adapter for [Ravel](https://github.com/KiwiPopLLC/ravel) in [Rattle](http
 
 [serde_json compatibility and remaining differences](PARITY.md)
 
+For generic field and element helpers, import `ravel::DeserializerExt` or `ravel::SerializerExt`. The typed writer helpers require droppable inputs.
+
 ## Read any JSON value
 
 ```rattle
@@ -79,7 +81,7 @@ fn append(doc: &mut ravel_json::Document<48, 128>) -> bool {
         Ok(v) => v, Err(_) => return false,
     };
     let mut array = match items.as_array_mut() {
-        core::Option::Some(a) => a, core::Option::None => return false,
+        core::option::Option::Some(a) => a, core::option::Option::None => return false,
     };
     match array.push(&42u32) { Ok(()) => true, Err(_) => false }
 }
@@ -244,18 +246,30 @@ only whitespace remains.
 
 ## Build and test
 
-Keep a sibling `ravel` checkout for the serializer traits and bootstrap core.
-
-Use the [self-hosted Rattle compiler at 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle#building-from-source)
-on x86-64 Linux. Put its `rattle/build` directory on `PATH` and run these
-commands in Bash from the repository root.
+Use the self-hosted compiler from [Rattle 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56). Keep the upstream checkout named `rattle` beside `ravel` and `ravel-json`. The manifest uses the upstream standard core. Run the following from this repository for a quick test on x86-64 Linux.
 
 ```bash
-manifest=crates
-mapfile -t inputs < <(sed 's/ /=/; s/ /,/g' "$manifest")
-rattle build --unproved --crate-name app --output ./test-app \
-    --library-crates core,os "${inputs[@]}" && ./test-app
+mapfile -t inputs < <(sed 's/ /=/; s/ /,/g' crates)
+rattle build --unproved --library-crates core --crate-name app --output ./test-app "${inputs[@]}" && ./test-app
 ```
+
+For the bootstrap build, use `crates-bootstrap` in place of `crates`.
+Rokio integrations use the same source with Rokio's bootstrap core.
+Keep the Ravel, Ravel JSON and Rokio revisions together. The bootstrap
+cores supply the runtime checks for Rust dialect modules on Linux x86-64.
+Import `ravel::SerializerExt` and `ravel::DeserializerExt` for generic
+field, element and visitor helpers.
+
+### Proof scope
+
+The expanded API has passed behavioral tests only. See the
+[current proof status](PARITY.md#standard-core-and-bootstrap-builds). The verification
+inputs here apply to the standard core manifest. The bootstrap adapters
+have no formal verification.
+
+The fast test skips verification. A verified build must pass the contracts, theorem and typing steps for the libraries, then check the application's theorem and Linux verdict. Include [proofs/Lib.antt](proofs/Lib.antt) as `--antt Lib.antt=proofs/Lib.antt` in this library's theorem step. It selects the standard core tactic.
+
+The crate root uses plain Rattle. Modules marked `#![dialect(Rust)]` use runtime bounds and arithmetic checks, and integer casts there can truncate. A completed proof would cover safety under the declared contracts. It would allow panics and would not establish complete format correctness. Run the test program as a separate behavior check.
 
 A successful test exits with zero. This build skips proofs. Use trusted
 local fixtures only.
@@ -266,7 +280,7 @@ Call `doc.sort_all_objects()` on a complete document before writing it to sort k
 
 Use `serialize_entry` or `serialize_key` followed by `serialize_value` inside a map. Boolean and finite numeric keys become strings. Null and compound keys are rejected. Direct scalar writes still require string keys.
 
-`Deserializer::from_slice(input, len)` and `from_str` support sequential `deserialize(&mut doc)` calls and `end()`. Convert to a typed stream with `into_iter::<u8, 16, 64>(&mut doc)` for an 8-bit integer and a document with 16 nodes and 64 payload bytes. `next()` returns `core::Option<Result<T, Error>>`. A schema error stops this iterator and leaves its byte offset at the start of the rejected value. The existing `StreamDeserializer::next_as` supports recovery after a schema mismatch.
+`Deserializer::from_slice(input, len)` and `from_str` support sequential `deserialize(&mut doc)` calls and `end()`. Convert to a typed stream with `into_iter::<u8, 16, 64>(&mut doc)` for an 8-bit integer and a document with 16 nodes and 64 payload bytes. `next()` returns `core::option::Option<Result<T, Error>>`. A schema error stops this iterator and leaves its byte offset at the start of the rejected value. The existing `StreamDeserializer::next_as` supports recovery after a schema mismatch.
 
 ## Mutable maps
 

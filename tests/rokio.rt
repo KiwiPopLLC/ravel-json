@@ -169,7 +169,7 @@ async fn json_lines() -> u8 {
     if let Err(_) = writer.shutdown().await { return 45; }
     let mut i = 0usize;
     while i < 3 {
-        let line = match lines.next_line().await { Ok(core::Option::Some(v)) => v, _ => return 46 };
+        let line = match lines.next_line().await { Ok(core::option::Option::Some(v)) => v, _ => return 46 };
         let value: Result<Item, Error> = ravel_json::from_slice(&line.bytes, line.len, &mut doc);
         match value {
             Ok(v) => if i == 1 || !v.ok || v.id != (if i == 0 { 42u32 } else { 43u32 }) { return 47; },
@@ -177,7 +177,7 @@ async fn json_lines() -> u8 {
         }
         i += 1;
     }
-    match lines.next_line().await { Ok(core::Option::None) => 0, _ => 49 }
+    match lines.next_line().await { Ok(core::option::Option::None) => 0, _ => 49 }
 }
 
 // A frame boundary acts as EOF without shutting down the socket. Prefetched
@@ -229,8 +229,8 @@ async fn stdio_lines() -> u8 {
     let mut bytes = [0u8; 64];
     loop {
         let line = match lines.next_line().await {
-            Ok(core::Option::Some(line)) => line,
-            Ok(core::Option::None) => return 0,
+            Ok(core::option::Option::Some(line)) => line,
+            Ok(core::option::Option::None) => return 0,
             Err(_) => return 120,
         };
         let result: Result<Item, Error> = ravel_json::from_slice(&line.bytes, line.len, &mut doc);

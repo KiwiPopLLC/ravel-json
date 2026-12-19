@@ -1,4 +1,4 @@
-core ../ravel/bootstrap/core/lib.rt
+core ../rattle/rattle/library/core/src/lib.rt
 ravel ../ravel/src/lib.rt core
 ravel_json src/lib.rt core ravel
 app tests/main.rt core ravel ravel_json

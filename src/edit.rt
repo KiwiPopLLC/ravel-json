@@ -1,3 +1,4 @@
+#![dialect(Rust)]
 //! Edit one pointer in a single pass over a tree. The destination can have
 //! a different capacity. The source and any borrowed replacement stay valid.
 use crate::{Document, Error, Kind, Value};
@@ -7,6 +8,8 @@ use ravel::{Deserializer, Serialize, Serializer};
 
 #[derive(Copy)]
 enum Operation { Add, Replace, Remove }
+impl Clone for Operation { fn clone(&self) -> Self { *self } }
+
 
 /// Return the matching entry ordinal. For a new key, use the insertion
 /// point at the end. Refuse to pick between duplicate keys.
