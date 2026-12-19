@@ -2,12 +2,13 @@ use ravel::{Deserialize, Serialize};
 use ravel_json::{Number, Error, Kind, Category, Document, from_reader, to_vec, to_vec_pretty, Buffer};
 use ravel_json::io::{Read, Write};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 struct Id(u32);
 
-#[derive(Serialize, Deserialize)]
-enum Event { Reset, Count(Id), Sample { value: Number, ok: bool } }
+#[derive(Serialize, Deserialize, Drop)]
+enum Event { Reset, Count(Id), Pair(u8, bool), Triple(i32, u8, bool), Sample { value: Number, ok: bool } }
 
+#[derive(Drop)]
 struct Reader<'a, const N: usize> {
     input: &'a [u8; N],
     position: usize,
@@ -27,6 +28,7 @@ impl<'a, const N: usize> Read for Reader<'a, N> {
     }
 }
 
+#[derive(Drop)]
 struct Writer { bytes: [u8; 128], sent: usize, interrupt: bool, stop: usize }
 impl Write for Writer {
     fn write<const N: usize>(&mut self, src: &[u8; N], offset: usize, len: usize) -> Result<usize, isize> {
@@ -48,7 +50,45 @@ fn matches<const N: usize>(bytes: &[u8; 128], n: usize, data: &[u8; N]) -> bool 
     true
 }
 
+fn event<const N: usize>(input: &[u8; N]) -> Result<Event, Error> {
+    let mut doc = Document::<32, 128>::new();
+    ravel_json::from_str(input, N, &mut doc)
+}
+
+fn encoded<const N: usize>(value: Event, expected: &[u8; N]) -> bool {
+    let bytes: Result<Buffer<128>, Error> = to_vec(&value);
+    match bytes { Ok(b) => matches(b.bytes(), b.len(), expected), Err(_) => false }
+}
+
+fn variants() -> u8 {
+    let status = custom_enum();
+    if status != 0 { return status; }
+    match event(b"{\"Reset\":null}") {
+        Ok(e) => if !encoded(e, b"\"Reset\"") { return 231; }, _ => return 232,
+    }
+    let pair = b"{\"Pair\":[7,true]}";
+    match event(pair) {
+        Ok(e) => if !encoded(e, pair) { return 233; }, _ => return 234,
+    }
+    match event(b"{\"Triple\":[-1,2,true]}") {
+        Ok(Event::Triple(-1, 2, true)) => {}, _ => return 235,
+    }
+    match event(b"{\"Sample\":[42,true]}") {
+        Ok(e) => if !encoded(e, b"{\"Sample\":{\"value\":42,\"ok\":true}}") { return 236; },
+        _ => return 237,
+    }
+    if let Ok(_) = event(b"{\"Pair\":[7]}") { return 238; }
+    if let Ok(_) = event(b"{\"Pair\":[7,true,0]}") { return 239; }
+    if let Ok(_) = event(b"{\"Pair\":[7,1]}") { return 240; }
+    if let Ok(_) = event(b"{\"Reset\":false}") { return 241; }
+    if let Ok(_) = event(b"{\"Sample\":[42,true,0]}") { return 242; }
+    if let Ok(_) = event(b"{\"Sample\":[42]}") { return 243; }
+    0
+}
+
 pub fn run() -> u8 {
+    let code = variants();
+    if code != 0 { return code; }
     let input = b"[\"Reset\",{\"Count\":42},{\"Sample\":{\"value\":-1.010E+23,\"ok\":true}}]";
     let mut doc = Document::<64, 256>::new();
     let mut bytes = [0u8; 128];
@@ -66,7 +106,7 @@ pub fn run() -> u8 {
     sink.sent = 0;
     sink.stop = 5;
     match compact.write_to(&mut sink) {
-        Err(Error { offset: 5, kind: Kind::Io(-32) }) => {}, _ => return 208,
+        Err(Error { offset: 5, kind: Kind::Io(-32), .. }) => {}, _ => return 208,
     }
     let small: Result<Buffer<3>, Error> = to_vec(&tuple);
     match small { Err(Error { kind: Kind::Capacity, .. }) => {}, _ => return 209 }
@@ -82,7 +122,7 @@ pub fn run() -> u8 {
     match n { Ok(x) => match x.as_u64() { Ok(42) => {}, _ => return 212 }, _ => return 213 }
     let mut three = Reader { input: b"420", position: 0, interrupt: false, fail: 4 };
     let n: Result<Number, Error> = from_reader(&mut three, &mut exact, &mut doc);
-    match n { Err(Error { offset: 2, kind: Kind::Capacity }) => {}, _ => return 214 }
+    match n { Err(Error { offset: 2, kind: Kind::Capacity, .. }) => {}, _ => return 214 }
     let mut fail = Reader { input: b"42", position: 0, interrupt: false, fail: 1 };
     let n: Result<Number, Error> = from_reader(&mut fail, &mut exact, &mut doc);
     match n {
@@ -94,4 +134,52 @@ pub fn run() -> u8 {
     }
     if doc.complete() { return 218; }
     0
+}
+
+#[derive(Deserialize, Drop)]
+enum Op { Reset, Count, Pair }
+
+#[derive(Drop)]
+struct Compute {}
+impl ravel::Visitor<u32> for Compute {
+    fn visit_enum<D: ravel::Deserializer>(&mut self, data: ravel::EnumAccess<'_, D>)
+        -> Result<u32, ravel::Error> {
+        let (op, value) = match data.variant::<Op>() { Ok(p) => p, Err(e) => return Err(e) };
+        match op {
+            Op::Reset => match value.unit_variant() { Ok(()) => Ok(0), Err(e) => Err(e) },
+            Op::Count => value.newtype_variant::<u32>(),
+            Op::Pair => value.tuple_variant(2, self),
+        }
+    }
+    fn visit_seq<D: ravel::Deserializer>(&mut self, seq: &mut ravel::SeqAccess<'_, D>)
+        -> Result<u32, ravel::Error> {
+        let mut total = 0u32;
+        while seq.size_hint() > 0 {
+            match seq.next_element::<u8>() {
+                Ok(ravel::Optional::Some(v)) => total += v as u32, _ => return Err(ravel::Error::TypeMismatch),
+            }
+        }
+        Ok(total)
+    }
+}
+
+fn compute<const N: usize>(input: &[u8; N]) -> Result<u32, ravel::Error> {
+    use ravel::Deserializer;
+    let mut doc = Document::<16, 64>::new();
+    if let Err(_) = ravel_json::parse_value(input, N, &mut doc) { return Err(ravel::Error::Trailing); }
+    let root = match doc.root() { Ok(v) => v, Err(e) => return Err(e) };
+    root.deserialize_enum(&mut Compute {})
+}
+
+fn custom_enum() -> u8 {
+    match compute(b"\"Reset\"") { Ok(0) => {}, _ => return 211 }
+    match compute(b"{\"Reset\":null}") { Ok(0) => {}, _ => return 212 }
+    match compute(b"{\"Count\":42}") { Ok(42) => {}, _ => return 213 }
+    match compute(b"{\"Pair\":[7,3]}") { Ok(10) => {}, _ => return 214 }
+    match compute(b"{\"Pair\":[7]}") { Err(ravel::Error::Index) => {}, _ => return 215 }
+    match compute(b"{\"Pair\":[1,2,3]}") { Err(ravel::Error::Index) => {}, _ => return 216 }
+    match compute(b"{\"Unknown\":0}") { Err(ravel::Error::UnknownVariant) => {}, _ => return 217 }
+    match compute(b"{\"Reset\":7}") { Err(ravel::Error::TypeMismatch) => {}, _ => return 218 }
+    match compute(b"{\"Count\":1,\"Count\":2}") { Err(ravel::Error::TypeMismatch) => {}, _ => return 219 }
+    match compute(b"{}") { Err(ravel::Error::TypeMismatch) => 0, _ => 220 }
 }

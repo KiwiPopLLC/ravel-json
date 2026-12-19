@@ -1,0 +1,7 @@
+core ../rokio/bootstrap/core/lib.rt
+os ../rokio/bootstrap/os/lib.rt core
+rokio ../rokio/src/lib.rt core os
+ravel ../ravel/src/lib.rt core
+ravel_json src/lib.rt core ravel
+ravel_json_rokio rokio/lib.rt core rokio ravel ravel_json
+app tests/rokio.rt core rokio ravel ravel_json ravel_json_rokio

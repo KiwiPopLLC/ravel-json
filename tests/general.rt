@@ -12,6 +12,14 @@ fn same<const N: usize, const M: usize>(output: &[u8; N], n: usize, expected: &[
 }
 
 pub fn test() -> u8 {
+    let rc = formatted(); if rc != 0 { return rc; }
+    let rc = characters(); if rc != 0 { return rc; }
+    let code = collect(); if code != 0 { return code; }
+    let code = binary(); if code != 0 { return code; }
+    let result = keys();
+    if result != 0 { return result; }
+    let result = sorting();
+    if result != 0 { return result; }
     let mut doc = Document::<64, 256>::new();
     let mut buf = [0u8; 256];
     let len = super::load(b"{\"a/b\":{\"~x\":[null,false,true,-0,-10.300E-7,\"\\ud83d\\ude00\",{},[]]},\"\":\"ok\"}", &mut buf);
@@ -47,7 +55,7 @@ pub fn test() -> u8 {
     match typed { Ok((18446744073709551615, Optional::None)) => {}, _ => return 66 }
     let mut tiny = [0u8; 4];
     match ravel_json::to_string(&false, &mut tiny) {
-        Err(Error { kind: Kind::Capacity, offset: 4 }) => {}, _ => return 67,
+        Err(Error { kind: Kind::Capacity, offset: 4, .. }) => {}, _ => return 67,
     }
     let mut writer = ravel_json::Serializer::new(&mut buf);
     if let Err(_) = writer.serialize_map() { return 68; }
@@ -111,7 +119,7 @@ fn errors() -> u8 {
     buf[64] = b']';
     buf[65] = b']';
     match parse_value(&buf, 66, &mut doc) {
-        Err(Error { kind: Kind::Capacity, offset: 64 }) => {}, _ => return 88,
+        Err(Error { kind: Kind::Capacity, offset: 64, .. }) => {}, _ => return 88,
     }
     if doc.complete() { return 89; }
 
@@ -136,5 +144,184 @@ fn errors() -> u8 {
     match stream.next(&mut doc) { Err(e) => if e.offset != 8 { return 101; }, _ => return 102 }
     if doc.complete() { return 103; }
     match stream.next(&mut doc) { Ok(false) => {}, _ => return 104 }
+    0
+}
+
+fn sorting() -> u8 {
+    let mut doc = Document::<32, 128>::new();
+    let mut buf = [0u8; 256];
+    let n = super::load(b"{\"z\":[{\"b\":2,\"a\":1},0],\"ab\":{},\"a\":null,\"\":[]}", &mut buf);
+    if let Err(_) = parse_value(&buf, n, &mut doc) { return 225; }
+    if let Err(_) = doc.sort_all_objects() { return 226; }
+    if let Err(_) = doc.sort_all_objects() { return 227; }
+    let root = match doc.root() { Ok(v) => v, _ => return 228 };
+    let written = match to_writer(&root, &mut buf) { Ok(v) => v, _ => return 229 };
+    if !same(&buf, written, b"{\"\":[],\"a\":null,\"ab\":{},\"z\":[{\"a\":1,\"b\":2},0]}") { return 230; }
+    match pointer(&root, b"/z/0/b", 6) { Ok(v) => if !v.equals(b"2", 1) { return 231; }, _ => return 232 }
+    0
+}
+
+#[derive(Drop)]
+struct Entries {}
+impl ravel::Serialize for Entries {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), ravel::Error> {
+        if let Err(e) = s.serialize_map() { return Err(e); }
+        if let Err(e) = s.serialize_entry(&-3i32, &false) { return Err(e); }
+        if let Err(e) = s.serialize_entry(&true, &5u32) { return Err(e); }
+        s.end()
+    }
+}
+
+fn keys() -> u8 {
+    let mut buf = [0u8; 64];
+    let n = match to_writer(&Entries {}, &mut buf) { Ok(n) => n, _ => return 235 };
+    if !same(&buf, n, b"{\"-3\":false,\"true\":5}") { return 236; }
+    let mut doc = Document::<8, 32>::new();
+    if let Err(_) = ravel_json::to_value(&Entries {}, &mut doc) { return 237; }
+    let root = match doc.root() { Ok(v) => v, _ => return 238 };
+    match root.field::<4, u32>(b"true") { Ok(5) => {}, _ => return 239 }
+    let mut writer = ravel_json::Serializer::new(&mut buf);
+    if let Err(_) = writer.serialize_map() { return 240; }
+    if let Ok(_) = writer.serialize_key(&[1i32, 2]) { return 241; }
+    if let Ok(_) = writer.serialize_key(&()) { return 242; }
+    0
+}
+
+fn binary_case<const N: usize, const M: usize>(src: &[u8; N], expected: &[u8; M]) -> bool {
+    let mut doc = Document::<16, 64>::new();
+    let data: ravel::ByteBuf<4> = match ravel_json::from_slice(src, N, &mut doc) {
+        Ok(v) => v, Err(e) => return M == 0 && e.is_data(),
+    };
+    let mut out = [0u8; 32];
+    match to_writer(&data, &mut out) { Ok(n) => same(&out, n, expected), _ => false }
+}
+
+fn binary() -> u8 {
+    if !binary_case(b"\"A\\u0000\\u00e9\"", b"[65,0,195,169]") { return 171; }
+    if !binary_case(b"[65,0,195,169]", b"[65,0,195,169]") { return 172; }
+    if !binary_case(b"[]", b"[]") || !binary_case(b"[0,255]", b"[0,255]") { return 173; }
+    if !binary_case(b"[256]", b"") || !binary_case(b"[-1]", b"") { return 174; }
+    if !binary_case(b"[2.5]", b"") || !binary_case(b"null", b"") { return 175; }
+    if !binary_case(b"true", b"") || !binary_case(b"{}", b"") { return 176; }
+    if !binary_case(b"\"12345\"", b"") || !binary_case(b"[1,2,3,4,5]", b"") { return 177; }
+    0
+}
+
+#[derive(Drop)]
+struct Pairs { at: u32 }
+impl ravel::ser::Iterator for Pairs {
+    type Item = (i32, [u32; 2]);
+    fn next(&mut self) -> core::Option<Self::Item> {
+        if self.at >= 3 { return core::Option::None; }
+        let key = if self.at == 1 { 5i32 } else { -3i32 };
+        self.at += 1;
+        core::Option::Some((key, [self.at, self.at + 1]))
+    }
+}
+
+#[derive(Drop)]
+struct BadKeys { at: u32 }
+impl ravel::ser::Iterator for BadKeys {
+    type Item = ([u32; 2], bool);
+    fn next(&mut self) -> core::Option<Self::Item> {
+        if self.at == 3 { return core::Option::None; }
+        self.at += 1;
+        core::Option::Some(([self.at, 0], true))
+    }
+}
+
+fn collect() -> u8 {
+    let mut out = [0u8; 128];
+    let mut pairs = Pairs { at: 0 };
+    let mut s = ravel_json::Serializer::new(&mut out);
+    if let Err(_) = s.collect_map(&mut pairs) { return 1; }
+    let n = match s.finish() { Ok(n) => n, _ => return 2 };
+    if !same(&out, n, b"{\"-3\":[1,2],\"5\":[2,3],\"-3\":[3,4]}") { return 3; }
+    let mut s = ravel_json::Serializer::new(&mut out);
+    if let Err(_) = s.collect_map(pairs) { return 4; }
+    let n = match s.finish() { Ok(n) => n, _ => return 5 };
+    if !same(&out, n, b"{}") { return 6; }
+
+    let mut bad = BadKeys { at: 0 };
+    let mut s = ravel_json::Serializer::new(&mut out);
+    if let Ok(_) = s.collect_map(&mut bad) { return 7; }
+    if bad.at != 1 { return 8; }
+
+    let mut map = ravel_json::Map::<u32, 2>::new();
+    let a = match ravel::Text::from_bytes(b"a", 1) { Ok(v) => v, _ => return 9 };
+    let z = match ravel::Text::from_bytes(b"z", 1) { Ok(v) => v, _ => return 10 };
+    if let Err(_) = map.insert(z, 7) { return 11; }
+    if let Err(_) = map.insert(a, 4) { return 12; }
+    let mut s = ravel_json::Serializer::new(&mut out);
+    if let Err(_) = s.serialize_seq() { return 13; }
+    if let Err(_) = s.collect_seq(map.keys()) { return 14; }
+    if let Err(_) = s.collect_seq(map.values()) { return 15; }
+    let mut iter = map.iter();
+    iter.next_back();
+    if let Err(_) = s.collect_map(&mut iter) { return 16; }
+    if let Err(_) = s.collect_seq(map.into_values()) { return 17; }
+    if let Err(_) = s.end() { return 18; }
+    let n = match s.finish() { Ok(n) => n, _ => return 19 };
+    if !same(&out, n, b"[[\"z\",\"a\"],[7,4],{\"z\":7},[7,4]]") { return 20; }
+    0
+}
+
+fn scalar<const N: usize>(input: &[u8; N]) -> Result<char, Error> {
+    let mut doc = Document::<4, 64>::new();
+    ravel_json::from_slice(input, N, &mut doc)
+}
+
+fn characters() -> u8 {
+    match scalar(b"\"\\ud83d\\ude00\"") { Ok('\u{1f600}') => {}, _ => return 1 }
+    match scalar(b"\"\\u0000\"") { Ok('\0') => {}, _ => return 2 }
+    match scalar(b"\"\\ud800\"") { Err(e) => if !e.is_syntax() { return 3; }, _ => return 4 }
+    match scalar(b"\"\"") { Err(e) => if !e.is_data() { return 5; }, _ => return 6 }
+    match scalar(b"\"e\\u0301\"") { Err(e) => if !e.is_data() { return 7; }, _ => return 8 }
+    match scalar(b"\"abcdef\"") { Err(e) => if !e.is_data() { return 9; }, _ => return 10 }
+    match scalar(b"3") { Err(e) => if !e.is_data() { return 11; }, _ => return 12 }
+    let mut out = [0u8; 64];
+    let controls = ('\u{8}', '\t', '\n', '\u{c}', '\r', '\u{b}');
+    let n = match to_writer(&controls, &mut out) { Ok(n) => n, _ => return 13 };
+    if !same(&out, n, b"[\"\\b\",\"\\t\",\"\\n\",\"\\f\",\"\\r\",\"\\u000b\"]") { return 14; }
+    let mut doc = Document::<32, 64>::new();
+    let input = b"[\"a\",{\"x\":[false,null,3]},\"\\u20ac\"]";
+    let mut src = [0u8; 256];
+    let n = super::load(input, &mut src);
+    let parsed: Result<(char, ravel::IgnoredAny, char), Error> = ravel_json::from_slice(&src, n, &mut doc);
+    match parsed { Ok(('a', _, '\u{20ac}')) => 0, _ => 15 }
+}
+
+#[derive(Drop)]
+struct Label {}
+impl ravel::ser::Display for Label {
+    fn fmt(&self, f: &mut ravel::ser::Formatter) -> Result<(), ravel::Error> {
+        if let Err(e) = f.write_str(b"a\"\n", 3) { return Err(e); }
+        if let Err(e) = f.write(&-42i32) { return Err(e); }
+        f.write(&false)
+    }
+}
+impl ravel::Serialize for Label {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), ravel::Error> { s.collect_str(self) }
+}
+
+fn formatted() -> u8 {
+    let mut out = [0u8; 128];
+    let mut s = ravel_json::Serializer::new(&mut out);
+    if let Err(_) = s.serialize_tuple_variant(b"Pair", 4) { return 50; }
+    if let Err(_) = s.serialize_element(&Label {}) { return 51; }
+    if let Err(_) = s.serialize_struct_variant(b"Item", 4) { return 52; }
+    if let Err(_) = s.serialize_field(b"key", &Label {}) { return 53; }
+    if let Err(_) = s.end_variant() { return 54; }
+    if let Err(_) = s.end_variant() { return 55; }
+    let n = match s.finish() { Ok(n) => n, _ => return 56 };
+    if !same(&out, n, b"{\"Pair\":[\"a\\\"\\n-42false\",{\"Item\":{\"key\":\"a\\\"\\n-42false\"}}]}") { return 57; }
+    let mut s = ravel_json::Serializer::new(&mut out);
+    if let Err(_) = s.serialize_map() { return 58; }
+    if let Err(_) = s.serialize_entry(&Label {}, &true) { return 59; }
+    if let Err(_) = s.end() { return 60; }
+    let n = match s.finish() { Ok(n) => n, _ => return 61 };
+    if !same(&out, n, b"{\"a\\\"\\n-42false\":true}") { return 62; }
+    let mut tiny = [0u8; 2];
+    if let Ok(_) = to_writer(&Label {}, &mut tiny) { return 63; }
     0
 }

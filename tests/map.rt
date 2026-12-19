@@ -1,0 +1,147 @@
+use ravel_json::map::Entry;
+use core::Option::{Some, None};
+use ravel::{Text, Error};
+use ravel_json::{Map, Document, from_slice, to_writer};
+
+fn encoded<const N: usize>(map: &Map<u32, 3>, expected: &[u8; N]) -> bool {
+    let mut out = [0u8; 64];
+    match to_writer(map, &mut out) { Ok(n) => if n != N { return false; }, _ => return false }
+    let mut i = 0usize;
+    while i < N {
+        if out[i] != expected[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn test() -> u8 {
+    let cursor = cursors();
+    if cursor != 0 { return cursor; }
+    let rc = mixed();
+    if rc != 0 { return rc; }
+    let mut doc = Document::<16, 64>::new();
+    let a = match Text::from_bytes(b"a", 1) { Ok(t) => t, _ => return 201 };
+    let b = match Text::from_bytes(b"b", 1) { Ok(t) => t, _ => return 202 };
+    let d = match Text::from_bytes(b"d", 1) { Ok(t) => t, _ => return 203 };
+    let input = b"{\"a\":1,\"b\":2,\"a\":3,\"c\":4}";
+    let mut map: Map<u32, 3> = match from_slice(input, 25, &mut doc) { Ok(v) => v, _ => return 204 };
+    if !encoded(&map, b"{\"a\":3,\"b\":2,\"c\":4}") { return 205; }
+    match map.insert(a, 5) { Ok(Some(3)) => {}, _ => return 206 }
+    match map.insert(d, 6) { Err(Error::Capacity) => {}, _ => return 207 }
+    match map.get_mut(&b) { Some(v) => *v = 9, _ => return 208 }
+    let mut other = Map::<u32, 3>::new();
+    if let Err(_) = other.insert(a, 7) { return 209; }
+    if let Err(_) = other.insert(d, 8) { return 210; }
+    match map.append(&mut other) { Err(Error::Capacity) => {}, _ => return 211 }
+    if !encoded(&map, b"{\"a\":5,\"b\":9,\"c\":4}") || other.len() != 2 { return 212; }
+    let mut copy = map;
+    match copy.remove(&a) { Some(5) => {}, _ => return 213 }
+    if !encoded(&copy, b"{\"c\":4,\"b\":9}") { return 214; }
+    match map.shift_remove(&a) { Some(5) => {}, _ => return 215 }
+    if !encoded(&map, b"{\"b\":9,\"c\":4}") { return 216; }
+    if let Some(_) = map.remove(&a) { return 217; }
+    if let None = map.remove(&b) { return 218; }
+    if let Err(_) = map.append(&mut other) { return 219; }
+    if !other.is_empty() || !map.contains_key(&a) { return 220; }
+    match map.get(&d) { Some(v) => if *v != 8 { return 221; }, _ => return 222 }
+    let mut it = map.iter();
+    match it.next_back() { Some(p) => if !p.0.same(&d) { return 223; }, _ => return 224 }
+    if it.len() != 2 { return 225; }
+    if !encoded(&map, b"{\"c\":4,\"a\":7,\"d\":8}") { return 226; }
+    match map.shift_insert(3, d, 6) { Err(Error::Index) => {}, _ => return 227 }
+    match map.shift_insert(0, d, 6) { Ok(Some(8)) => {}, _ => return 228 }
+    if !encoded(&map, b"{\"d\":6,\"c\":4,\"a\":7}") { return 229; }
+    map.sort_keys();
+    if !encoded(&map, b"{\"a\":7,\"c\":4,\"d\":6}") { return 230; }
+    let c = match Text::from_bytes(b"c", 1) { Ok(t) => t, _ => return 231 };
+    match map.entry(c).and_modify(increase).or_insert(20) { Ok(v) => if *v != 10 { return 232; }, _ => return 233 }
+    map.retain(keep);
+    if !encoded(&map, b"{\"a\":7,\"c\":10}") { return 234; }
+    match map.entry(b).or_insert_with(make) { Ok(v) => *v += 1, _ => return 235 }
+    if !encoded(&map, b"{\"a\":7,\"c\":10,\"b\":21}") { return 236; }
+    let mut ordered = map;
+    let e = map.entry(a);
+    if !e.key().same(&a) { return 160; }
+    let mut slot = match e { Entry::Occupied(v) => v, _ => return 161 };
+    match slot.get() { Ok(v) => if *v != 7 { return 162; }, _ => return 163 }
+    match slot.insert(8) { Ok(7) => {}, _ => return 164 }
+    match slot.get_mut() { Ok(v) => *v = 9, _ => return 165 }
+    match slot.remove_entry() { Ok((k, 9)) => if !k.same(&a) { return 166; }, _ => return 167 }
+    if !encoded(&map, b"{\"b\":21,\"c\":10}") { return 168; }
+    match ordered.entry(d) {
+        Entry::Vacant(v) => match v.insert(4) { Err(Error::Capacity) => {}, _ => return 169 },
+        _ => return 170,
+    }
+    match ordered.entry(a) {
+        Entry::Occupied(v) => match v.shift_remove() { Ok(7) => {}, _ => return 171 },
+        _ => return 172,
+    }
+    let vacant = match ordered.entry(d) { Entry::Vacant(v) => v, _ => return 173 };
+    if !vacant.key().same(&d) { return 174; }
+    match vacant.insert(4) { Ok(v) => *v = 5, _ => return 175 }
+    if !encoded(&ordered, b"{\"c\":10,\"b\":21,\"d\":5}") { return 176; }
+    0
+}
+
+fn make() -> u32 { 20 }
+fn increase(n: &mut u32) { *n += 6; }
+fn keep(key: &Text, n: &mut u32) -> bool { *n > 6 }
+
+fn mixed() -> u8 {
+    let mut doc = Document::<24, 128>::new();
+    let mut input = [0u8; 256];
+    let n = super::load(b"{\"z\":[1,null],\"d\":true,\"a\":{\"x\":-1}}", &mut input);
+    if let Err(_) = ravel_json::parse_value(&input, n, &mut doc) { return 237; }
+    let root = match doc.root() { Ok(v) => v, _ => return 238 };
+    let mut map: Map<ravel_json::Value<'_, 24, 128>, 3> = match Map::from_object(&root) {
+        Ok(v) => v, _ => return 239,
+    };
+    map.sort_keys();
+    let mut keys = map.keys();
+    let mut values = map.values();
+    if keys.len() != 3 || values.len() != 3 { return 240; }
+    match keys.next() { Some(k) => if k.bytes()[0] != 97 { return 241; }, _ => return 242 }
+    match values.next_back() { Some(v) => if !v.is_array() { return 243; }, _ => return 244 }
+    let mut out = [0u8; 256];
+    let expected = super::load(b"{\"a\":{\"x\":-1},\"d\":true,\"z\":[1,null]}", &mut input);
+    match to_writer(&map, &mut out) { Ok(m) => if m != expected { return 245; }, _ => return 246 }
+    let mut i = 0usize;
+    while i < expected {
+        if input[i] != out[i] { return 247; }
+        i += 1;
+    }
+    0
+}
+
+fn cursors() -> u8 {
+    let mut doc = Document::<16, 64>::new();
+    let input = b"{\"a\":1,\"b\":2,\"c\":3}";
+    let mut map: Map<u32, 3> = match from_slice(input, 19, &mut doc) { Ok(v) => v, _ => return 170 };
+    {
+        let mut it = map.iter_mut();
+        match it.next() {
+            Some((key, value)) => {
+                if key.bytes()[0] != 97 { return 171; }
+                *value += 10;
+            }
+            None => return 172,
+        }
+        match it.next_back() { Some((_, v)) => *v += 30, None => return 173 }
+        if it.len() != 1 { return 174; }
+        match it.next_back() { Some((_, v)) => *v += 20, None => return 175 }
+        if let Some(_) = it.next() { return 176; }
+    }
+    {
+        let mut it = map.values_mut();
+        match it.next_back() { Some(v) => *v += 1, None => return 177 }
+        match it.next() { Some(v) => *v += 2, None => return 178 }
+        if it.len() != 1 { return 179; }
+    }
+    if !encoded(&map, b"{\"a\":13,\"b\":22,\"c\":34}") { return 180; }
+    let mut values = map.into_values();
+    match values.next() { Some(13) => {}, _ => return 181 }
+    match values.next_back() { Some(34) => {}, _ => return 182 }
+    match values.next() { Some(22) => {}, _ => return 183 }
+    if values.len() != 0 { return 184; }
+    match values.next_back() { None => 0, _ => 185 }
+}

@@ -1,6 +1,7 @@
 use crate::{Document, Value, Error, Kind};
 use ravel::{Serializer, Serialize, Optional};
 
+#[derive(Drop)]
 pub struct Builder<'a, const E: usize, const B: usize> {
     output: &'a mut Document<E, B>,
     token: [u8; 256],
@@ -24,7 +25,7 @@ impl<'a, const E: usize, const B: usize> Builder<'a, E, B> {
                 ravel::Error::Capacity => Kind::Capacity,
                 _ => Kind::Schema(e),
             };
-            self.error = Optional::Some(Error { offset: 0, kind });
+            self.error = Optional::Some(Error::new(0, kind));
         }
     }
 
@@ -51,7 +52,7 @@ impl<'a, const E: usize, const B: usize> Builder<'a, E, B> {
 
     pub fn byte(&mut self, b: u8) {
         if self.len >= 256 {
-            self.error = Optional::Some(Error { offset: self.len, kind: Kind::Capacity });
+            self.error = Optional::Some(Error::new(self.len, Kind::Capacity));
         } else {
             self.token[self.len] = b;
             self.len += 1;
@@ -82,11 +83,11 @@ impl<'a, const E: usize, const B: usize> Builder<'a, E, B> {
         }
         if !self.output.complete() {
             self.output.clear();
-            return Err(Error { offset: 0, kind: Kind::Schema(ravel::Error::Unbalanced) });
+            return Err(Error::new(0, Kind::Schema(ravel::Error::Unbalanced)));
         }
         match self.output.root() {
             Ok(v) => Ok(v),
-            Err(e) => Err(Error { offset: 0, kind: Kind::Schema(e) }),
+            Err(e) => Err(Error::new(0, Kind::Schema(e))),
         }
     }
 }

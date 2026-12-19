@@ -2,13 +2,46 @@ use ravel::{Optional, Serializer};
 use ravel_json::{Category, Document, Error, StreamDeserializer};
 
 pub fn test() -> u8 {
+    let rc = owned(); if rc != 0 { return rc; }
+    let rc = typed();
+    if rc != 0 { return rc; }
     let mut input = [0u8; 256];
     let mut out = [0u8; 256];
     let mut scratch = Document::<16, 64>::new();
+    let mut spaced = match StreamDeserializer::new(b" 1  [", 5) {
+        Ok(s) => s, Err(_) => return 217,
+    };
+    match spaced.next(&mut scratch) { Ok(true) => {}, _ => return 218 }
+    if spaced.byte_offset() != 2 { return 219; }
+    if let Ok(_) = spaced.next(&mut scratch) { return 220; }
+    if spaced.byte_offset() != 4 { return 221; }
+    let mut adjacent = match StreamDeserializer::new(b"{}[]true\"x\"1", 12) {
+        Ok(s) => s, Err(_) => return 210,
+    };
+    if let Ok(_) = adjacent.end() { return 211; }
+    let mut count = 0usize;
+    while count < 5 {
+        match adjacent.next_as::<ravel::IgnoredAny, 16, 64>(&mut scratch) {
+            Ok(Optional::Some(_)) => count += 1, _ => return 212,
+        }
+    }
+    if let Err(_) = adjacent.end() { return 213; }
+    let mut joined = match StreamDeserializer::new(b"truefalse", 9) {
+        Ok(s) => s, Err(_) => return 214,
+    };
+    if let Ok(_) = joined.next(&mut scratch) { return 215; }
+    if scratch.complete() { return 216; }
     let n = super::load(b"\n { \"x\" : \"\\u0041\" } \t false\n 256  9", &mut input);
     let mut stream = match StreamDeserializer::new(&input, n) { Ok(s) => s, Err(_) => return 137 };
     let raw = match stream.next_raw(&mut scratch) { Ok(Optional::Some(v)) => v, _ => return 138 };
     if raw.byte_offset() != 2 || raw.len() != 18 { return 139; }
+
+    let (bytes, at, count) = raw.get();
+    if bytes[at] != b'{' || bytes[at + count - 1] != b'}' { return 221; }
+    let mut fragment = raw.into_deserializer();
+    let mismatch: Result<bool, Error> = fragment.deserialize(&mut scratch);
+    match mismatch { Err(e) => if !e.is_data() { return 222; }, _ => return 223 }
+    if let Err(_) = fragment.end() { return 224; }
 
     let flag: Result<Optional<bool>, Error> = stream.next_as(&mut scratch);
     match flag { Ok(Optional::Some(false)) => {}, _ => return 140 }
@@ -21,6 +54,10 @@ pub fn test() -> u8 {
     match small { Ok(Optional::Some(9)) => {}, _ => return 143 }
     match stream.next_raw(&mut scratch) { Ok(Optional::None) => {}, _ => return 144 }
 
+    let mut fresh = raw.into_deserializer();
+    let deferred: Result<ravel::IgnoredAny, Error> = fresh.deserialize(&mut scratch);
+    if let Err(_) = deferred { return 225; }
+    if let Err(_) = fresh.end() { return 226; }
     let mut writer = ravel_json::Serializer::new(&mut out);
     if let Err(_) = writer.serialize_seq() { return 145; }
     if let Err(_) = writer.raw_value(&raw) { return 146; }
@@ -39,6 +76,9 @@ pub fn test() -> u8 {
     match raw.copy_to(&mut out) { Ok(m) => if m != size { return 153; }, _ => return 154 }
     let made = match ravel_json::to_raw_value(&false, &mut out) { Ok(v) => v, Err(_) => return 155 };
     if made.len() != 5 { return 156; }
+    let mut decoder = made.into_deserializer();
+    let value: Result<bool, Error> = decoder.deserialize(&mut scratch);
+    match value { Ok(false) => {}, _ => return 227 }
     let n = super::load(b"{\n  \"x\": [1,\n  ]\n}", &mut input);
     let error = match ravel_json::from_raw(&input, n, &mut scratch) { Ok(_) => return 157, Err(e) => e };
     match error.classify() { Category::Syntax => {}, _ => return 158 }
@@ -46,5 +86,40 @@ pub fn test() -> u8 {
         Ok(loc) => if loc.line != 3 || loc.column != 3 { return 159; },
         Err(_) => return 160,
     }
+    0
+}
+
+fn typed() -> u8 {
+    let mut doc = Document::<8, 32>::new();
+    let mut de = match ravel_json::Deserializer::from_slice(b"1 2  256 4", 10) {
+        Ok(d) => d, _ => return 223,
+    };
+    match de.deserialize::<u8, 8, 32>(&mut doc) { Ok(1) => {}, _ => return 224 }
+    let mut it = de.into_iter::<u8, 8, 32>(&mut doc);
+    match it.next() { core::Option::Some(Ok(2)) => {}, _ => return 225 }
+    if it.byte_offset() != 3 { return 226; }
+    match it.next() { core::Option::Some(Err(e)) => if !e.is_data() { return 227; }, _ => return 228 }
+    if it.byte_offset() != 5 { return 229; }
+    match it.next() { core::Option::None => 0, _ => 230 }
+}
+
+fn owned() -> u8 {
+    use ravel_json::OwnedRawValue;
+    let mut doc = Document::<16, 64>::new();
+    let mut src = *b" [ 1e2, \"\\u0061\" ] ";
+    let raw = match OwnedRawValue::<17>::from_string(&src, 19, &mut doc) {
+        Ok(v) => v, _ => return 177,
+    };
+    src[3] = 55;
+    let (bytes, len) = raw.get();
+    if len != 17 || bytes[2] != b'1' || bytes[3] != b'e' || bytes[8] != 92 { return 178; }
+    let view = raw.as_raw();
+    if view.byte_offset() != 0 || view.len() != 17 { return 179; }
+    match view.to_owned::<16>() { Err(e) => if e.offset != 16 { return 180; }, _ => return 181 }
+    match OwnedRawValue::<8>::from_string(b"null!", 5, &mut doc) {
+        Err(e) => if !e.is_syntax() { return 182; }, _ => return 183,
+    }
+    let (buf, n) = raw.into_inner();
+    if n != 17 || buf[16] != b']' { return 184; }
     0
 }

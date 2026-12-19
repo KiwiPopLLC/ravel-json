@@ -20,11 +20,21 @@ impl<'a, const N: usize> RawValue<'a, N> {
         RawValue { input, start: i, end: j }
     }
 
+    /// Backing array, start offset and byte count of the validated range.
+    pub fn get(&self) -> (&'a [u8; N], usize, usize) {
+        (self.input, self.start, self.len())
+    }
+
+    /// Restrict a fresh decoder to this value, retaining source offsets.
+    pub fn into_deserializer(self) -> crate::Deserializer<'a, N> {
+        crate::Deserializer::from_fragment(self)
+    }
+
     pub fn byte_offset(&self) -> usize { self.start }
     pub fn len(&self) -> usize { self.end - self.start }
 
     pub fn copy_to<const M: usize>(&self, output: &mut [u8; M]) -> Result<usize, Error> {
-        if self.len() > M { return Err(Error { offset: M, kind: Kind::Capacity }); }
+        if self.len() > M { return Err(Error::new(M, Kind::Capacity)); }
         let mut i = 0usize;
         while i < self.len() {
             output[i] = self.input[self.start + i];
@@ -47,5 +57,37 @@ pub fn to_raw_value<'a, T: ravel::Serialize, const M: usize>(
     match to_writer(value, output) {
         Ok(n) => Ok(RawValue::validated(output, 0, n)),
         Err(e) => Err(e),
+    }
+}
+
+/// Bounded counterpart of Box<RawValue>. The only constructors validate
+/// the input or copy an already validated fragment.
+#[derive(Drop)]
+pub struct OwnedRawValue<const M: usize> { bytes: [u8; M], len: usize }
+
+impl<const M: usize> OwnedRawValue<M> {
+    pub fn from_string<const N: usize, const E: usize, const B: usize>(
+        input: &[u8; N], len: usize, scratch: &mut Document<E, B>,
+    ) -> Result<Self, Error> {
+        match from_raw(input, len, scratch) {
+            Ok(raw) => raw.to_owned(), Err(e) => Err(e),
+        }
+    }
+
+    pub fn get(&self) -> (&[u8; M], usize) { (&self.bytes, self.len) }
+
+    pub fn as_raw(&self) -> RawValue<'_, M> {
+        RawValue { input: &self.bytes, start: 0, end: self.len }
+    }
+
+    pub fn into_inner(self) -> ([u8; M], usize) { (self.bytes, self.len) }
+}
+
+impl<'a, const N: usize> RawValue<'a, N> {
+    pub fn to_owned<const M: usize>(&self) -> Result<OwnedRawValue<M>, Error> {
+        let mut bytes = [0u8; M];
+        match self.copy_to(&mut bytes) {
+            Ok(len) => Ok(OwnedRawValue { bytes, len }), Err(e) => Err(e),
+        }
     }
 }
