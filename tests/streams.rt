@@ -5,6 +5,13 @@ pub fn test() -> u8 {
     let mut input = [0u8; 256];
     let mut out = [0u8; 256];
     let mut scratch = Document::<16, 64>::new();
+    let mut spaced = match StreamDeserializer::new(b" 1  [", 5) {
+        Ok(s) => s, Err(_) => return 217,
+    };
+    match spaced.next(&mut scratch) { Ok(true) => {}, _ => return 218 }
+    if spaced.byte_offset() != 2 { return 219; }
+    if let Ok(_) = spaced.next(&mut scratch) { return 220; }
+    if spaced.byte_offset() != 4 { return 221; }
     let mut adjacent = match StreamDeserializer::new(b"{}[]true\"x\"1", 12) {
         Ok(s) => s, Err(_) => return 210,
     };

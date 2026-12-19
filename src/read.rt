@@ -376,6 +376,7 @@ impl<'a, const N: usize> Reader<'a, N> {
 #[derive(Drop)]
 pub struct StreamDeserializer<'a, const N: usize> {
     reader: Reader<'a, N>,
+    offset: usize,
     failed: bool,
 }
 
@@ -384,7 +385,7 @@ impl<'a, const N: usize> StreamDeserializer<'a, N> {
         if len > N { return Err(Error { offset: N, kind: Kind::Capacity }); }
         let at = ravel::utf8_error(input, len);
         if at != len { return Err(Error { offset: at, kind: Kind::InvalidUtf8 }); }
-        Ok(StreamDeserializer { reader: Reader { input, len, pos: 0 }, failed: false })
+        Ok(StreamDeserializer { reader: Reader { input, len, pos: 0 }, offset: 0, failed: false })
     }
 
     pub fn end(&mut self) -> Result<(), Error> {
@@ -395,12 +396,14 @@ impl<'a, const N: usize> StreamDeserializer<'a, N> {
         Ok(())
     }
 
-    pub fn byte_offset(&self) -> usize { self.reader.pos }
+    /// Ends at the value boundary, or the start of an incomplete value.
+    pub fn byte_offset(&self) -> usize { self.offset }
 
     pub fn next<const E: usize, const B: usize>(&mut self, out: &mut Document<E, B>) -> Result<bool, Error> {
         out.clear();
         if self.failed { return Ok(false); }
         self.reader.space();
+        self.offset = self.reader.pos;
         if self.reader.pos == self.reader.len { return Ok(false); }
         let first = self.reader.input[self.reader.pos];
         if let Err(e) = self.reader.tree(out) {
@@ -409,6 +412,7 @@ impl<'a, const N: usize> StreamDeserializer<'a, N> {
             return Err(e);
         }
         let end = self.reader.pos;
+        self.offset = end;
         self.reader.space();
         // Arrays, objects and strings delimit themselves. After a scalar,
         // a structural byte can also establish the next token boundary.

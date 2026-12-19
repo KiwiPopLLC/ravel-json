@@ -130,3 +130,5 @@ rattle build --unproved --crate-name app --output ./test-app \
 
 A successful test exits with zero. This build skips proofs. Use trusted
 local fixtures only.
+
+`StreamDeserializer::byte_offset` points just past the last complete value before intervening whitespace. On incomplete input it points back to the start of that value. Rebuild the stream from that offset when more bytes arrive.
