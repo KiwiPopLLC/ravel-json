@@ -12,6 +12,7 @@ fn same<const N: usize, const M: usize>(output: &[u8; N], n: usize, expected: &[
 }
 
 pub fn test() -> u8 {
+    let code = collect(); if code != 0 { return code; }
     let code = binary(); if code != 0 { return code; }
     let result = keys();
     if result != 0 { return result; }
@@ -201,5 +202,64 @@ fn binary() -> u8 {
     if !binary_case(b"[2.5]", b"") || !binary_case(b"null", b"") { return 175; }
     if !binary_case(b"true", b"") || !binary_case(b"{}", b"") { return 176; }
     if !binary_case(b"\"12345\"", b"") || !binary_case(b"[1,2,3,4,5]", b"") { return 177; }
+    0
+}
+
+#[derive(Drop)]
+struct Pairs { at: u32 }
+impl ravel::ser::Iterator for Pairs {
+    type Item = (i32, [u32; 2]);
+    fn next(&mut self) -> core::Option<Self::Item> {
+        if self.at >= 3 { return core::Option::None; }
+        let key = if self.at == 1 { 5i32 } else { -3i32 };
+        self.at += 1;
+        core::Option::Some((key, [self.at, self.at + 1]))
+    }
+}
+
+#[derive(Drop)]
+struct BadKeys { at: u32 }
+impl ravel::ser::Iterator for BadKeys {
+    type Item = ([u32; 2], bool);
+    fn next(&mut self) -> core::Option<Self::Item> {
+        if self.at == 3 { return core::Option::None; }
+        self.at += 1;
+        core::Option::Some(([self.at, 0], true))
+    }
+}
+
+fn collect() -> u8 {
+    let mut out = [0u8; 128];
+    let mut pairs = Pairs { at: 0 };
+    let mut s = ravel_json::Serializer::new(&mut out);
+    if let Err(_) = s.collect_map(&mut pairs) { return 1; }
+    let n = match s.finish() { Ok(n) => n, _ => return 2 };
+    if !same(&out, n, b"{\"-3\":[1,2],\"5\":[2,3],\"-3\":[3,4]}") { return 3; }
+    let mut s = ravel_json::Serializer::new(&mut out);
+    if let Err(_) = s.collect_map(pairs) { return 4; }
+    let n = match s.finish() { Ok(n) => n, _ => return 5 };
+    if !same(&out, n, b"{}") { return 6; }
+
+    let mut bad = BadKeys { at: 0 };
+    let mut s = ravel_json::Serializer::new(&mut out);
+    if let Ok(_) = s.collect_map(&mut bad) { return 7; }
+    if bad.at != 1 { return 8; }
+
+    let mut map = ravel_json::Map::<u32, 2>::new();
+    let a = match ravel::Text::from_bytes(b"a", 1) { Ok(v) => v, _ => return 9 };
+    let z = match ravel::Text::from_bytes(b"z", 1) { Ok(v) => v, _ => return 10 };
+    if let Err(_) = map.insert(z, 7) { return 11; }
+    if let Err(_) = map.insert(a, 4) { return 12; }
+    let mut s = ravel_json::Serializer::new(&mut out);
+    if let Err(_) = s.serialize_seq() { return 13; }
+    if let Err(_) = s.collect_seq(map.keys()) { return 14; }
+    if let Err(_) = s.collect_seq(map.values()) { return 15; }
+    let mut iter = map.iter();
+    iter.next_back();
+    if let Err(_) = s.collect_map(&mut iter) { return 16; }
+    if let Err(_) = s.collect_seq(map.into_values()) { return 17; }
+    if let Err(_) = s.end() { return 18; }
+    let n = match s.finish() { Ok(n) => n, _ => return 19 };
+    if !same(&out, n, b"[[\"z\",\"a\"],[7,4],{\"z\":7},[7,4]]") { return 20; }
     0
 }

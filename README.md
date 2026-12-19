@@ -192,6 +192,14 @@ advancing its cursor. `into_values()` owns a snapshot of the copyable map
 and returns values by value. All three support `next()`, `next_back()`
 and `len()` on the remaining range, in insertion order.
 
+With the `ravel::Serializer` trait in scope, use
+`writer.collect_map(map.iter())` to write the remaining entries of a
+cursor or `writer.collect_seq(map.values())` for an array. The latter
+also accepts `keys()` and `into_values()`. Direct writes preserve repeated
+keys from custom pair iterators. Inserting a repeated key into a typed
+map first replaces its previous value. An unsupported key stops the
+iterator at that entry and can leave partial output in the writer.
+
 ### Optional async I/O with Rokio
 
 The [crates-rokio](crates-rokio) manifest adds the separate

@@ -110,9 +110,7 @@ impl<'a, T: core::Copy, const N: usize> Iter<'a, T, N> {
 
 impl<T: Serialize + core::Copy, const N: usize> Serialize for Map<T, N> {
     fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
-        if let Err(e) = out.serialize_map() { return Err(e); }
-        if let Err(e) = self.serialize_fields(out) { return Err(e); }
-        out.end()
+        out.collect_map(self.iter())
     }
 
     fn serialize_fields<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
@@ -320,6 +318,11 @@ macro_rules! projection {
             pub fn $method(&self) -> $name<'_, T, N> { $name { inner: self.iter() } }
         }
 
+        impl<'a, T: core::Copy, const N: usize> ravel::ser::Iterator for $name<'a, T, N> {
+            type Item = &'a $item;
+            fn next(&mut self) -> core::Option<Self::Item> { $name::next(self) }
+        }
+
         impl<'a, T: core::Copy, const N: usize> $name<'a, T, N> {
             pub fn len(&self) -> usize { self.inner.len() }
             pub fn next(&mut self) -> core::Option<&'a $item> {
@@ -412,4 +415,21 @@ impl<T: core::Copy, const N: usize> IntoValues<T, N> {
         self.back -= 1;
         match self.map.pairs.get(self.back) { Ok(pair) => Some(pair.1), Err(_) => None }
     }
+}
+
+// Keep the inherent next() returning a borrowed pair for existing callers.
+// Serde's collect_map consumes a tuple of two independently borrowed items.
+impl<'a, T: core::Copy, const N: usize> ravel::ser::Iterator for Iter<'a, T, N> {
+    type Item = (&'a Text, &'a T);
+    fn next(&mut self) -> core::Option<Self::Item> {
+        match Iter::next(self) {
+            Some(pair) => Some((&pair.0, &pair.1)),
+            None => None,
+        }
+    }
+}
+
+impl<T: core::Copy, const N: usize> ravel::ser::Iterator for IntoValues<T, N> {
+    type Item = T;
+    fn next(&mut self) -> core::Option<Self::Item> { IntoValues::next(self) }
 }
