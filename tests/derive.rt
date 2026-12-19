@@ -22,6 +22,7 @@ ravel::record! {
 
 pub fn test() -> u8 {
     let rc = enum_fields(); if rc != 0 { return rc; }
+    let rc = overrides(); if rc != 0 { return rc; }
     let rc = variant_names(); if rc != 0 { return rc; }
     let rc = rename_rules(); if rc != 0 { return rc; }
     let rc = newtypes(); if rc != 0 { return rc; }
@@ -581,5 +582,166 @@ fn enum_fields() -> u8 {
     let json = b"7";
     if !encoded::<FieldInput, 1, 1>(json, json) { return 197; }
     if !encoded::<FieldInput, 13, 0>(b"{\"user_id\":9}", b"") { return 198; }
+    0
+}
+
+ravel::record! {
+    #[ravel(rename_all_fields = "kebab-case")]
+    enum Names {
+        V1, V2(bool),
+        V3 {
+            a_field: bool, another_field: bool,
+            #[ravel(rename = "last-field")]
+            yet_another_field: bool,
+        },
+        #[ravel(rename_all = "snake_case")]
+        V4 { a_field: bool },
+    }
+}
+
+ravel::record! {
+    enum WireNames {
+        #[ravel(rename = "idle")]
+        #[ravel(alias = "wait")]
+        NoOp,
+        #[ravel(alias = "num")]
+        Count(u8),
+        #[ravel(rename = "record")]
+        #[ravel(alias = "pair")]
+        WritePair(u8, bool),
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "op", rename_all = "snake_case", rename_all_fields = "camelCase")]
+    enum CommandName {
+        #[ravel(rename = "add")]
+        #[ravel(alias = "v1")]
+        #[ravel(rename_all = "kebab-case")]
+        CreateUser {
+            user_id: u8,
+            #[ravel(rename = "enabled")]
+            is_active: bool,
+        },
+        ReadUser { user_id: u8 },
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "type", content = "data", rename_all = "snake_case")]
+    enum TaggedName {
+        #[ravel(alias = "old")]
+        #[ravel(rename_all = "PascalCase")]
+        GetName { user_id: u8, #[ravel(rename = "n")] count: u8 },
+        #[ravel(rename = "end")]
+        StopNow,
+    }
+}
+
+ravel::record! {
+    #[ravel(untagged, rename_all_fields = "PascalCase")]
+    enum BareName {
+        #[ravel(rename_all = "camelCase")]
+        First { user_id: u8, #[ravel(rename = "ok")] is_valid: bool },
+        Second { user_id: u8 },
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "action", rename_all_fields = "camelCase")]
+    enum AliasTag {
+        Change {
+            #[ravel(alias = "uid")]
+            #[ravel(alias = "id")]
+            user_id: u8,
+            #[ravel(rename = "ok")]
+            #[ravel(alias = "enabled")]
+            is_valid: bool,
+        },
+    }
+}
+
+ravel::record! {
+    #[ravel(untagged)]
+    enum AliasChoice {
+        First { #[ravel(alias = "id")] uid: u8 },
+        Other { fallback: bool },
+    }
+}
+
+ravel::record! {
+    enum AliasExternal {
+        Named { #[ravel(alias = "id")] uid: u8 },
+    }
+}
+
+ravel::record! {
+    #[ravel(content = "data", tag = "type")]
+    enum AliasAdjacent {
+        Named { #[ravel(alias = "id")] uid: u8 },
+    }
+}
+
+fn overrides() -> u8 {
+    let json = b"{\"V3\":{\"a-field\":true,\"another-field\":false,\"last-field\":true}}";
+    if !encoded::<Names, 63, 63>(json, json) { return 199; }
+    let json = b"{\"V4\":{\"a_field\":true}}";
+    if !encoded::<Names, 23, 23>(json, json) { return 200; }
+    if !encoded::<Names, 23, 0>(b"{\"V4\":{\"a-field\":true}}",
+        b"") { return 201; }
+    if !encoded::<Names, 70, 0>(b"{\"V3\":{\"a-field\":true,\"another-field\":false,\"yet-another-field\":true}}",
+        b"") { return 202; }
+    if !encoded::<WireNames, 6, 6>(b"\"wait\"",
+        b"\"idle\"") { return 203; }
+    let json = b"\"idle\"";
+    if !encoded::<WireNames, 6, 6>(json, json) { return 204; }
+    if !encoded::<WireNames, 6, 0>(b"\"NoOp\"",
+        b"") { return 205; }
+    if !encoded::<WireNames, 9, 11>(b"{\"num\":3}",
+        b"{\"Count\":3}") { return 206; }
+    if !encoded::<WireNames, 17, 19>(b"{\"pair\":[1,true]}",
+        b"{\"record\":[1,true]}") { return 207; }
+    if !encoded::<CommandName, 38, 39>(b"{\"op\":\"v1\",\"user-id\":3,\"enabled\":true}",
+        b"{\"op\":\"add\",\"user-id\":3,\"enabled\":true}") { return 208; }
+    let json = b"{\"op\":\"read_user\",\"userId\":4}";
+    if !encoded::<CommandName, 29, 29>(json, json) { return 209; }
+    if !encoded::<CommandName, 47, 0>(b"{\"op\":\"create_user\",\"user-id\":3,\"enabled\":true}",
+        b"") { return 210; }
+    if !encoded::<CommandName, 38, 0>(b"{\"op\":\"add\",\"userId\":3,\"enabled\":true}",
+        b"") { return 211; }
+    if !encoded::<CommandName, 41, 0>(b"{\"op\":\"add\",\"user-id\":3,\"is-active\":true}",
+        b"") { return 212; }
+    if !encoded::<TaggedName, 40, 45>(b"{\"type\":\"old\",\"data\":{\"UserId\":3,\"n\":1}}",
+        b"{\"type\":\"get_name\",\"data\":{\"UserId\":3,\"n\":1}}") { return 213; }
+    let json = b"{\"type\":\"end\"}";
+    if !encoded::<TaggedName, 14, 14>(json, json) { return 214; }
+    if !encoded::<TaggedName, 19, 0>(b"{\"type\":\"stop_now\"}",
+        b"") { return 215; }
+    let json = b"{\"userId\":4,\"ok\":true}";
+    if !encoded::<BareName, 22, 22>(json, json) { return 216; }
+    let json = b"{\"UserId\":3}";
+    if !encoded::<BareName, 12, 12>(json, json) { return 217; }
+    if !encoded::<BareName, 28, 0>(b"{\"userId\":1,\"isValid\":false}",
+        b"") { return 218; }
+    if !encoded::<AliasTag, 42, 40>(b"{\"action\":\"Change\",\"uid\":9,\"enabled\":true}",
+        b"{\"action\":\"Change\",\"userId\":9,\"ok\":true}") { return 219; }
+    if !encoded::<AliasTag, 36, 40>(b"{\"action\":\"Change\",\"id\":9,\"ok\":true}",
+        b"{\"action\":\"Change\",\"userId\":9,\"ok\":true}") { return 220; }
+    if !encoded::<AliasTag, 44, 0>(b"{\"action\":\"Change\",\"id\":9,\"uid\":9,\"ok\":true}",
+        b"") { return 221; }
+    if !encoded::<AliasTag, 47, 0>(b"{\"action\":\"Change\",\"id\":9,\"userId\":9,\"ok\":true}",
+        b"") { return 222; }
+    if !encoded::<AliasTag, 53, 0>(b"{\"action\":\"Change\",\"uid\":9,\"ok\":true,\"enabled\":false}",
+        b"") { return 223; }
+    if !encoded::<AliasChoice, 24, 9>(b"{\"id\":4,\"fallback\":true}",
+        b"{\"uid\":4}") { return 224; }
+    if !encoded::<AliasChoice, 33, 18>(b"{\"id\":4,\"uid\":5,\"fallback\":false}",
+        b"{\"fallback\":false}") { return 225; }
+    if !encoded::<AliasChoice, 16, 0>(b"{\"id\":4,\"uid\":4}",
+        b"") { return 226; }
+    if !encoded::<AliasExternal, 18, 19>(b"{\"Named\":{\"id\":5}}",
+        b"{\"Named\":{\"uid\":5}}") { return 227; }
+    if !encoded::<AliasAdjacent, 32, 33>(b"{\"type\":\"Named\",\"data\":{\"id\":5}}",
+        b"{\"type\":\"Named\",\"data\":{\"uid\":5}}") { return 228; }
     0
 }

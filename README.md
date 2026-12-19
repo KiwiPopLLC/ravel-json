@@ -328,7 +328,10 @@ rules, including acronyms and digits, with external, internal and
 adjacent tags. The tests also cover `rename_all_fields` on all four
 representations, including untagged enums. Use a sibling Ravel checkout
 with both enum rules. Fields renamed by the rule accept only their wire
-spelling. Missing optional fields still decode to `None`.
+spelling and any declared aliases. Missing optional fields still decode
+to `None`. The override fixtures exercise variant renames, input aliases,
+per-variant field casing and duplicate names, including untagged fallback.
+They require the sibling Ravel checkout with enum override support.
 
 Match `map.entry(key)` on `map::Entry::Occupied` or `Vacant` for direct
 access. The entry holds an exclusive borrow of the map. Occupied entries
