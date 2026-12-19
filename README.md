@@ -245,3 +245,13 @@ Ravel's `EnumAccess` and `VariantAccess`. Invalid tags, duplicate tags,
 wrong tuple lengths and non-null unit payloads are rejected. This path
 uses an already parsed document and returns Ravel schema errors without
 the original input positions.
+
+### Flattening JSON fields
+
+With a matching Ravel checkout, use `#[ravel(flatten)]` in
+`ravel::record!` on a named record or a catch-all `ravel_json::Map<T, N>`.
+The map receives remaining entries in input order. Explicit fields and
+their aliases do not use map capacity. Repeated map keys keep the last
+value in the original position. Named records should have disjoint keys,
+with a single catch-all map last among the flattened fields. A flattened
+record rejects positional arrays. See [the envelope example](tests/derive.rt).

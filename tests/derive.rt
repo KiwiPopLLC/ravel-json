@@ -21,6 +21,8 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    let flat = flattened();
+    if flat != 0 { return flat; }
     let rc = positional();
     if rc != 0 { return rc; }
     let code = options();
@@ -99,5 +101,65 @@ fn positional() -> u8 {
     if let Ok(_) = read_record(b"{\"oldId\":1,\"other\":9}") { return 180; }
     match read_record(b"[7,null]") { Ok(v) => if v.count != 0 { return 181; }, _ => return 182 }
     match read_record(b"[7,true,9]") { Ok(v) => if v.count != 9 { return 183; }, _ => return 184 }
+    0
+}
+
+ravel::record! {
+    struct Heading {
+        #[ravel(rename = "active", alias = "enabled")]
+        on: bool,
+    }
+}
+
+ravel::record! {
+    struct Limits {
+        #[ravel(default = 0)]
+        count: u8,
+    }
+}
+
+ravel::record! {
+    struct Envelope {
+        id: u32,
+        #[ravel(flatten)]
+        heading: Heading,
+        #[ravel(flatten)]
+        limits: Limits,
+        #[ravel(flatten)]
+        rest: ravel_json::Map<i32, 1>,
+        done: bool,
+    }
+}
+
+fn decode<const N: usize>(bytes: &[u8; N]) -> Result<Envelope, Error> {
+    let mut doc = Document::<32, 128>::new();
+    from_slice(bytes, N, &mut doc)
+}
+
+fn flattened() -> u8 {
+    let v = match decode(b"{\"x\":-2,\"done\":true,\"enabled\":true,\"id\":3}") {
+        Ok(v) => v, Err(_) => return 161,
+    };
+    if v.id != 3 || !v.heading.on || v.limits.count != 0 || !v.done || v.rest.len() != 1 { return 162; }
+    let mut output = [0u8; 128];
+    let mut expected = [0u8; 256];
+    let len = super::load(b"{\"id\":3,\"active\":true,\"count\":0,\"x\":-2,\"done\":true}", &mut expected);
+    match to_writer(&v, &mut output) { Ok(n) => if n != len { return 163; }, _ => return 164 }
+    let mut i = 0usize;
+    while i < len {
+        if output[i] != expected[i] { return 165; }
+        i += 1;
+    }
+    match decode(b"{\"id\":3,\"active\":true,\"enabled\":true,\"done\":true}") {
+        Err(Error { kind: Kind::Schema(ravel::Error::DuplicateKey), .. }) => {}, _ => return 166,
+    }
+    match decode(b"{\"id\":3,\"done\":true}") {
+        Err(Error { kind: Kind::Schema(ravel::Error::MissingKey), .. }) => {}, _ => return 167,
+    }
+    if let Ok(_) = decode(b"{\"id\":3,\"active\":true,\"done\":true,\"x\":false}") { return 168; }
+    if let Ok(_) = decode(b"[3,true,1,true]") { return 169; }
+    match decode(b"{\"id\":3,\"active\":true,\"done\":true,\"x\":1,\"y\":2}") {
+        Err(Error { kind: Kind::Schema(ravel::Error::Capacity), .. }) => {}, _ => return 170,
+    }
     0
 }
