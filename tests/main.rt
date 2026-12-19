@@ -1,3 +1,4 @@
+#![dialect(Rust)]
 mod numbers;
 mod buffers;
 mod streams;

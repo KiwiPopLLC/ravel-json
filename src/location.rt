@@ -1,3 +1,4 @@
+#![dialect(Rust)]
 //! Locations are computed on demand so successful reads need no line table.
 use crate::{Error, Kind};
 

@@ -1,0 +1,12 @@
+use ravel::Deserializer;
+use ravel_json::{Document, parse_value, pointer};
+
+fn active() -> bool {
+    let mut doc = Document::<16, 64>::new();
+    let data = b"{\"items\":[true,false]}";
+    if let Err(_) = parse_value(data, 22, &mut doc) { return false; }
+    let root = match doc.root() { Ok(v) => v, Err(_) => return false };
+    let item = match pointer(&root, b"/items/0", 8) { Ok(v) => v, Err(_) => return false };
+    match item.as_bool() { Ok(flag) => flag, Err(_) => false }
+}
+fn main() -> u8 { if active() { 0 } else { 1 } }

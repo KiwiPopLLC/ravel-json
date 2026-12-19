@@ -1,6 +1,7 @@
 use crate::{Document, Value, Error, Kind};
 use ravel::{Serializer, Serialize, Optional};
 
+#[derive(Drop)]
 pub struct Builder<'a, const E: usize, const B: usize> {
     output: &'a mut Document<E, B>,
     token: [u8; 256],

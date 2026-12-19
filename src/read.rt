@@ -1,3 +1,4 @@
+#![dialect(Rust)]
 //! Iterative parsing for typed records and dynamic trees. Nesting never
 //! consumes the machine stack. All offsets refer to the original input.
 use crate::{Error, Kind};

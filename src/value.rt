@@ -19,6 +19,7 @@ pub(crate) fn double<S: Serializer>(out: &mut S, value: f64) -> Result<(), Error
     }
 }
 
+#[derive(Drop)]
 struct Tree<'a, const E: usize, const B: usize> { doc: &'a mut Document<E, B> }
 
 impl<'a, const E: usize, const B: usize> Serializer for Tree<'a, E, B> {

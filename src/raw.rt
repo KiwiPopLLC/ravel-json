@@ -1,8 +1,9 @@
+#![dialect(Rust)]
 //! Validated views of an exact JSON fragment. Surrounding whitespace is
 //! excluded. Internal spacing, escape spelling and number tokens survive.
 use crate::{Document, Error, Kind, parse_value, to_writer};
 
-#[derive(Copy)]
+#[derive(Clone, Copy)]
 pub struct RawValue<'a, const N: usize> {
     pub(crate) input: &'a [u8; N],
     pub(crate) start: usize,
