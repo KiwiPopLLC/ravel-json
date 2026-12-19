@@ -1097,6 +1097,13 @@ fn catch_all() -> u8 {
 
 mod slot;
 
+ravel::record! { struct Index(#[ravel(with = slot)] pub u8); }
+ravel::record! { struct Shift(#[ravel(serialize_with = slot::serialize)] u8); }
+ravel::record! { struct Unshift(#[ravel(deserialize_with = slot::deserialize)] u8); }
+ravel::record! {
+    struct Both(#[ravel(serialize_with = slot::serialize, deserialize_with = slot::deserialize)] u8);
+}
+
 ravel::record! {
     #[ravel(rename_all = "camelCase", deny_unknown_fields)]
     struct Slots {
@@ -1143,6 +1150,9 @@ fn hooks() -> u8 {
     if !encoded::<Offset, _, _>(b"{\"Row\":{\"i\":1}}", b"{\"Row\":{\"index\":1,\"next\":8}}") { return 17; }
     if !encoded::<Offset, _, _>(b"{\"Row\":[1,3]}", b"{\"Row\":{\"index\":1,\"next\":2}}") { return 18; }
     if !encoded::<Offset, _, _>(b"{\"Row\":{\"index\":0}}", b"") { return 19; }
+    if !encoded::<Index, _, _>(b"255", b"255") || !encoded::<Both, _, _>(b"1", b"1") { return 17; }
+    if !encoded::<Index, _, _>(b"0", b"") || !encoded::<Index, _, _>(b"[1]", b"") { return 18; }
+    if !encoded::<Shift, _, _>(b"7", b"8") || !encoded::<Unshift, _, _>(b"7", b"6") { return 19; }
     if !encoded::<Indices, _, _>(b"[2,3,4]", b"[2,4,3]") { return 11; }
     if !encoded::<Indices, _, _>(b"[1,1]", b"[1,2,7]") { return 12; }
     if !encoded::<Indices, _, _>(b"[1,1,0]", b"") { return 13; }
