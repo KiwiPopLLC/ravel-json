@@ -227,3 +227,9 @@ direction after the request to signal EOF and then reads the response.
 The tests also check that a disconnected reader produces
 `Kind::Io(-32)` at byte zero. These examples require Rokio's in-memory
 stream APIs.
+
+The [enum visitor examples](tests/buffers.rt) decode JSON values through
+Ravel's `EnumAccess` and `VariantAccess`. Invalid tags, duplicate tags,
+wrong tuple lengths and non-null unit payloads are rejected. This path
+uses an already parsed document and returns Ravel schema errors without
+the original input positions.
