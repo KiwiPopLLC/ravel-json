@@ -1,3 +1,4 @@
+use ravel_json::map::Entry;
 use core::Option::{Some, None};
 use ravel::{Text, Error};
 use ravel_json::{Map, Document, from_slice, to_writer};
@@ -58,6 +59,27 @@ pub fn test() -> u8 {
     if !encoded(&map, b"{\"a\":7,\"c\":10}") { return 234; }
     match map.entry(b).or_insert_with(make) { Ok(v) => *v += 1, _ => return 235 }
     if !encoded(&map, b"{\"a\":7,\"c\":10,\"b\":21}") { return 236; }
+    let mut ordered = map;
+    let e = map.entry(a);
+    if !e.key().same(&a) { return 160; }
+    let mut slot = match e { Entry::Occupied(v) => v, _ => return 161 };
+    match slot.get() { Ok(v) => if *v != 7 { return 162; }, _ => return 163 }
+    match slot.insert(8) { Ok(7) => {}, _ => return 164 }
+    match slot.get_mut() { Ok(v) => *v = 9, _ => return 165 }
+    match slot.remove_entry() { Ok((k, 9)) => if !k.same(&a) { return 166; }, _ => return 167 }
+    if !encoded(&map, b"{\"b\":21,\"c\":10}") { return 168; }
+    match ordered.entry(d) {
+        Entry::Vacant(v) => match v.insert(4) { Err(Error::Capacity) => {}, _ => return 169 },
+        _ => return 170,
+    }
+    match ordered.entry(a) {
+        Entry::Occupied(v) => match v.shift_remove() { Ok(7) => {}, _ => return 171 },
+        _ => return 172,
+    }
+    let vacant = match ordered.entry(d) { Entry::Vacant(v) => v, _ => return 173 };
+    if !vacant.key().same(&d) { return 174; }
+    match vacant.insert(4) { Ok(v) => *v = 5, _ => return 175 }
+    if !encoded(&ordered, b"{\"c\":10,\"b\":21,\"d\":5}") { return 176; }
     0
 }
 

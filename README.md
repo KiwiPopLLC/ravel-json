@@ -326,3 +326,11 @@ the spelling supplied by the sender, including `-0` and wide integers.
 [Enum naming tests](tests/derive.rt) compare all eight Serde naming
 rules, including acronyms and digits, with external, internal and
 adjacent tags. Use a Ravel checkout with enum `rename_all` support.
+
+Match `map.entry(key)` on `map::Entry::Occupied` or `Vacant` for direct
+access. The entry holds an exclusive borrow of the map. Occupied entries
+can read, replace or remove the value even at capacity. As in serde_json
+with `preserve_order`, `remove` and `remove_entry` swap in the last member.
+Use `shift_remove` or `shift_remove_entry` to keep the other keys in order.
+Checked access and insertion return a Ravel `Result`. A vacant insertion
+into a full map returns `Error::Capacity` without changing the map.
