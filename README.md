@@ -5,7 +5,6 @@ A JSON adapter for [Ravel](https://github.com/KiwiPopLLC/ravel) in [Rattle](http
 ## Read any JSON value
 
 ```rattle
-use ravel::Deserializer;
 use ravel_json::{Document, parse_value, pointer};
 
 fn active() -> bool {
@@ -18,7 +17,15 @@ fn active() -> bool {
 }
 ```
 
-`parse_value(input, len, &mut doc)` requires one complete value and clears the document on failure. It accepts null, booleans, decimal numbers, strings, mixed arrays and objects at any level. Raw UTF-8 and escaped Unicode, including paired UTF-16 surrogates, decode to the same bytes. Decimal spelling is preserved exactly, including fractions, exponents and integers wider than 64 bits. Integer accessors reject fractional tokens and overflow. Read or write typed `i128`, `u128`, `f32` and `f64` values through the serialization traits.
+`parse_value(input, len, &mut doc)` requires one complete value and clears the document on failure. It accepts null, booleans, decimal numbers, strings, mixed arrays and objects at any level. Raw UTF-8 and escaped Unicode, including paired UTF-16 surrogates, decode to the same bytes. Decimal spelling is preserved exactly, including fractions, exponents and integers wider than 64 bits. Integer accessors reject fractional tokens and overflow.
+
+Call `Value::get`, `get_index` and scalar accessors directly. They return
+`Result` so callers can distinguish type errors, range errors and missing keys.
+As in serde_json with `arbitrary_precision`, `is_f64()` requires a fraction
+or exponent and a finite conversion. It reads the full document token,
+even beyond the 128-byte capacity of an owned `Number`. `as_f64()` also
+accepts integer tokens. `Number::as_str()` copies the preserved spelling
+into a Ravel `Text`, including exponent case and signs. Read or write typed `i128`, `u128`, `f32` and `f64` values through the serialization traits.
 
 - `Document<E, B>` owns a tree. Allow one event per scalar or key and two per container, plus `B` bytes total for decoded strings, keys and number tokens. Parsing and serialization use iterative traversal. The parser needs an additional `E` flags and `B` scratch bytes. Size the arrays for the stack.
 - `Value` is a borrowed view into a complete document. Use `get`, `get_index`, `children` or `pointer` to navigate. Pointers use slash-separated UTF-8 tokens, `~0` for tilde, `~1` for slash, and canonical decimal array indices. An empty pointer selects the root. Duplicate keys are preserved in order. Named lookup rejects ambiguous keys.
