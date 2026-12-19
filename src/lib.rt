@@ -60,3 +60,6 @@ pub use io::{ReaderStream, Buffer, from_reader, to_vec, to_vec_pretty};
 mod grow;
 pub use grow::JsonBytes;
 pub use write::to_bytes;
+
+pub use read::parse_dynamic;
+pub use ravel::{DynamicDocument, DynamicValue};

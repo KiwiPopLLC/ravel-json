@@ -1,4 +1,5 @@
 #![dialect(Rust)]
+mod dynamic;
 mod parity;
 mod numbers;
 mod buffers;
@@ -81,6 +82,8 @@ fn round_trip() -> u8 {
 }
 
 fn main() -> u8 {
+    let tree = dynamic::run();
+    if tree != 0 { return tree; }
     let parity_code = parity::run();
     if parity_code != 0 { return parity_code; }
     let code = numbers::run();

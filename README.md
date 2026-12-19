@@ -4,6 +4,25 @@ A JSON adapter for [Ravel](https://github.com/KiwiPopLLC/ravel) in [Rattle](http
 
 For generic field and element helpers, import `ravel::DeserializerExt` or `ravel::SerializerExt`. The typed writer helpers require droppable inputs.
 
+## Dynamically allocated trees
+
+Use [Ravel PR 12](https://github.com/KiwiPopLLC/ravel/pull/12) or its merged
+revision. `parse_dynamic(input, len)` returns an owned `DynamicDocument`
+with growing node and scalar storage. It uses a temporary page mapping of
+twice the input array capacity rounded up to whole pages, released before
+return. No input or scratch borrow survives parsing.
+
+```rattle
+use ravel::Deserializer;
+let doc = ravel_json::parse_dynamic(b"[1,true]", 8);
+```
+
+Call `root()` on the successful document and use `get`, `get_index`,
+`get_entry` or `decode` on the borrowed `DynamicValue`. Lookup chooses the
+last duplicate. Serialization and entry iteration preserve every occurrence.
+`to_bytes(&root)` grows its output and supports 128 open containers.
+See [the dynamic tests](tests/dynamic.rt) for large arrays and long strings.
+
 ## Read any JSON value
 
 ```rattle

@@ -323,11 +323,11 @@ impl<'a, const N: usize> Reader<'a, N> {
     // Each open frame needs one bit of state: object or array. A close
     // immediately after opening denotes an empty container. After a comma
     // the next key or value is mandatory.
-    fn tree<const E: usize, const B: usize>(&mut self, out: &mut Document<E, B>) -> Result<(), Error> {
-        let mut object = [false; E];
+    fn tree<const E: usize, const B: usize, S: Serializer>(
+        &mut self, out: &mut S, object: &mut [bool; E], buf: &mut [u8; B],
+    ) -> Result<(), Error> {
         let mut depth = 0usize;
         let mut done = false;
-        let mut buf = [0u8; B];
         loop {
             self.space();
             if done {
@@ -344,8 +344,8 @@ impl<'a, const N: usize> Reader<'a, N> {
             }
             if depth != 0 && object[depth - 1] {
                 let key_at = self.pos;
-                let len = match self.string_into(&mut buf) { Ok(n) => n, Err(e) => return Err(e) };
-                if let Err(e) = out.serialize_str(&buf, len) { return Err(model(e, key_at)); }
+                let len = match self.string_into(buf) { Ok(n) => n, Err(e) => return Err(e) };
+                if let Err(e) = out.serialize_str(buf, len) { return Err(model(e, key_at)); }
                 self.space();
                 if !self.eat(b':') { return Err(self.error(Kind::Syntax)); }
                 self.space();
@@ -363,7 +363,7 @@ impl<'a, const N: usize> Reader<'a, N> {
                 let end = if map { b'}' } else { b']' };
                 done = self.peek() == end;
             } else {
-                if let Err(e) = self.scalar(&mut buf, out) { return Err(e); }
+                if let Err(e) = self.scalar(buf, out) { return Err(e); }
                 done = true;
                 if depth == 0 { return Ok(()); }
             }
@@ -393,7 +393,7 @@ impl<'a, const N: usize> StreamDeserializer<'a, N> {
         if self.failed { return Ok(false); }
         self.reader.space();
         if self.reader.pos == self.reader.len { return Ok(false); }
-        if let Err(e) = self.reader.tree(out) {
+        if let Err(e) = self.reader.tree(out, &mut [false; E], &mut [0u8; B]) {
             self.failed = true;
             out.clear();
             return Err(e);
@@ -489,4 +489,27 @@ pub fn from_slice_detailed<T: Deserialize, const N: usize, const E: usize, const
         Ok(value) => Ok(value),
         Err(e) => Err(model(e, len)),
     }
+}
+
+/// Own a complete tree with growing node and scalar storage. The input
+/// length bounds both the largest token and the number of open containers.
+pub fn parse_dynamic<const N: usize>(input: &[u8; N], len: usize) -> Result<ravel::DynamicDocument, Error> {
+    let mut stream = match StreamDeserializer::new(input, len) { Ok(v) => v, Err(e) => return Err(e) };
+    let mut doc = ravel::DynamicDocument::new();
+    if len == 0 { return Err(Error { offset: 0, kind: Kind::UnexpectedEnd }); }
+    if N > 4611686018427385856usize { return Err(Error { offset: 0, kind: Kind::Capacity }); }
+    let size = ((N * 2 + 4095) / 4096) * 4096;
+    // A fresh mapping is zeroed. The two disjoint N-byte regions hold
+    // valid bool and u8 arrays. The decoder copies all retained bytes.
+    let page = unsafe { core::operations::map_pages(size) };
+    if page.is_null() { return Err(Error { offset: 0, kind: Kind::Capacity }); }
+    let parsed = unsafe {
+        stream.reader.tree(&mut doc, &mut *(page as *mut [bool; N]), &mut *(page.add(N) as *mut [u8; N]))
+    };
+    // Both borrows ended, even if parsing failed.
+    unsafe { core::operations::unmap_pages(page, size); }
+    if let Err(e) = parsed { return Err(e); }
+    stream.reader.space();
+    if stream.reader.pos != len { return Err(stream.reader.error(Kind::Syntax)); }
+    Ok(doc)
 }

@@ -269,6 +269,21 @@ impl<'a, const M: usize> Serializer<'a, M> {
 }
 
 impl<'a, const M: usize> ravel::Serializer for Serializer<'a, M> {
+    fn serialize_scalar(&mut self, v: &ravel::DynamicValue<'_>) -> Result<(), ravel::Error> {
+        let text = v.is_string();
+        if !text && !v.is_number() { return Err(ravel::Error::TypeMismatch); }
+        if let Err(e) = self.prefix(text) { return Err(e); }
+        if text { self.out.byte(b'"'); }
+        let mut i = 0usize;
+        while i < ravel::Deserializer::len(v) && !self.out.full {
+            let b = match v.byte(i) { Ok(b) => b, Err(e) => return Err(e) };
+            if text { self.out.escaped(b); } else { self.out.byte(b); }
+            i += 1;
+        }
+        if text { self.out.byte(b'"'); }
+        self.check()
+    }
+
     fn serialize_unit(&mut self) -> Result<(), ravel::Error> { self.raw(b"null", 4) }
 
     fn serialize_bool(&mut self, value: bool) -> Result<(), ravel::Error> {
