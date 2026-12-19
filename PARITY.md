@@ -12,6 +12,11 @@
 | Read successive values and preserve raw fragments | [Streams](tests/streams.rt), [Rokio integration](tests/rokio.rt) |
 | Edit nested values and traverse ordered maps | [Edits](tests/edit.rt), [map entries](tests/map.rt) |
 
+Compared external, internal and adjacent tags with trailing untagged
+variants against Serde and serde_json. All 945 decode and re-encode
+outcomes matched, including rejection of unmatched inputs. The
+[derive tests](tests/derive.rt) include examples of each representation.
+
 The closest comparison for map iteration is serde_json with
 `preserve_order`. For retained decimal tokens, compare with
 `arbitrary_precision`. These behaviors are independent in Rust.

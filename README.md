@@ -373,6 +373,12 @@ The [derive tests](tests/derive.rt) exercise Ravel's
 `#[ravel(untagged)]` enums, including overlapping integer variants,
 object and tuple payloads, null, and unmatched values.
 
+A tagged enum may also end with individual `#[ravel(untagged)]` variants.
+The decoder retries the entire JSON value when the tagged form fails,
+including when a known tag has an incompatible payload. The first matching
+fallback writes its payload without the tag. See `MixedAdjacent` in the
+[derive tests](tests/derive.rt).
+
 ### JSON enum representations
 
 The [derive tests](tests/derive.rt) also exercise Ravel's tagged enums.

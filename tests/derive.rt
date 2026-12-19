@@ -21,6 +21,7 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    let mixed = partial(); if mixed != 0 { return mixed; }
     let rc = tuple_fields(); if rc != 0 { return rc; }
     let rc = wire_modes(); if rc != 0 { return rc; }
     let rc = variant_defaults(); if rc != 0 { return rc; }
@@ -994,5 +995,55 @@ fn tuple_fields() -> u8 {
     if !encoded::<Choices, 3, 5>(b"[2]", b"[2,3]") { return 200; }
     if !encoded::<Choices, 8, 8>(b"[2,true]", b"[2,true]") { return 201; }
     if !encoded::<Choices, 7, 0>(b"[2,3,4]", b"") { return 202; }
+    0
+}
+
+ravel::record! {
+    enum Mixed {
+        Known(u8),
+        #[ravel(untagged)]
+        Pair(u8, bool),
+        #[ravel(untagged)]
+        Raw(u8),
+        #[ravel(untagged)]
+        Empty,
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "t", rename_all = "lowercase")]
+    enum MixedInternal {
+        Known { n: u8 },
+        #[ravel(untagged)]
+        Legacy { n: u8 },
+        #[ravel(untagged)]
+        Raw(u8),
+    }
+}
+
+ravel::record! {
+    #[ravel(tag = "t", content = "c")]
+    enum MixedAdjacent {
+        Known(u8),
+        #[ravel(untagged)]
+        Legacy { c: bool },
+        #[ravel(untagged)]
+        Raw(u8),
+    }
+}
+
+fn partial() -> u8 {
+    if !encoded::<Mixed, _, _>(b"{\"Known\":7}", b"{\"Known\":7}") { return 201; }
+    if !encoded::<Mixed, _, _>(b"[1,true]", b"[1,true]") { return 202; }
+    if !encoded::<Mixed, _, _>(b"42", b"42") { return 203; }
+    if !encoded::<Mixed, _, _>(b"null", b"null") { return 204; }
+    if !encoded::<Mixed, _, _>(b"{\"Raw\":42}", b"") { return 205; }
+    if !encoded::<MixedInternal, _, _>(b"{\"n\":3,\"t\":\"known\"}", b"{\"t\":\"known\",\"n\":3}") { return 206; }
+    if !encoded::<MixedInternal, _, _>(b"{\"n\":3,\"t\":\"odd\"}", b"{\"n\":3}") { return 207; }
+    if !encoded::<MixedInternal, _, _>(b"42", b"42") { return 208; }
+    if !encoded::<MixedAdjacent, _, _>(b"{\"t\":\"Known\",\"c\":7}", b"{\"t\":\"Known\",\"c\":7}") { return 209; }
+    if !encoded::<MixedAdjacent, _, _>(b"{\"t\":\"Known\",\"c\":true}", b"{\"c\":true}") { return 210; }
+    if !encoded::<MixedAdjacent, _, _>(b"42", b"42") { return 211; }
+    if !encoded::<MixedAdjacent, _, _>(b"false", b"") { return 212; }
     0
 }
