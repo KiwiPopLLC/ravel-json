@@ -30,9 +30,13 @@ pub struct Error {
     line: usize,
     column: usize,
     reason: location::Reason,
+    path: ravel::Path,
 }
 
 impl Error {
+    /// Input keys and indices leading to a schema failure. Empty at the root.
+    pub fn path(&self) -> &ravel::Path { &self.path }
+
     pub fn is_io(&self) -> bool { match self.kind { Kind::Io(_) => true, _ => false } }
     pub fn is_eof(&self) -> bool { match self.kind { Kind::UnexpectedEnd => true, _ => false } }
     pub fn is_data(&self) -> bool { match self.kind { Kind::Schema(_) => true, _ => false } }

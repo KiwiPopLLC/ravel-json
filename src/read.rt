@@ -499,13 +499,54 @@ pub fn parse_value<const N: usize, const E: usize, const B: usize>(
     Ok(())
 }
 
+// Only revisit an already validated value on a schema error. JSON keys
+// and closing delimiters each occupy a token in the document's preorder.
+fn schema<const N: usize>(input: &[u8; N], start: usize, end: usize, e: ravel::PathError) -> Error {
+    // A scalar decoder fails before consuming an unexpected container.
+    let before = match &e.error {
+        ravel::Error::TypeMismatch => e.start_token() != e.end_token(), _ => false,
+    };
+    let mut target = if before { e.start_token() } else { e.end_token() };
+    let mut i = start;
+    while i < end {
+        let b = input[i];
+        i += 1;
+        match b {
+            9 | 10 | 13 | 32 | 44 | 58 => continue,
+            91 | 93 | 123 | 125 => {}
+            34 => {
+                while i < end {
+                    let c = input[i];
+                    i += 1;
+                    if c == 34 { break; }
+                    if c == 92 && i < end { i += 1; }
+                }
+            }
+            _ => {
+                while i < end {
+                    match input[i] {
+                        9 | 10 | 13 | 32 | 44 | 93 | 125 => break,
+                        _ => i += 1,
+                    }
+                }
+            }
+        }
+        if target == 0 { if before { i -= 1; } break; }
+        target -= 1;
+    }
+    let path = e.path;
+    let mut error = Error::new(end, Kind::Schema(e.into_inner())).positioned(input, i);
+    error.path = path;
+    error
+}
+
 pub fn from_slice<T: Deserialize, const N: usize, const E: usize, const B: usize>(
     input: &[u8; N], len: usize, scratch: &mut Document<E, B>,
 ) -> Result<T, Error> {
     if let Err(e) = parse_value(input, len, scratch) { return Err(e); }
-    match ravel::from_value(scratch) {
+    match ravel::from_value_with_path(scratch) {
         Ok(v) => Ok(v),
-        Err(e) => Err(Error::new(len, Kind::Schema(e)).positioned(input, value_end(input, len))),
+        Err(e) => Err(schema(input, 0, len, e)),
     }
 }
 
@@ -541,10 +582,11 @@ impl<'a, const N: usize> StreamDeserializer<'a, N> {
     pub fn next_as<T: Deserialize, const E: usize, const B: usize>(
         &mut self, scratch: &mut Document<E, B>,
     ) -> Result<ravel::Optional<T>, Error> {
+        let start = self.reader.pos;
         match self.next(scratch) {
-            Ok(true) => match ravel::from_value(scratch) {
+            Ok(true) => match ravel::from_value_with_path(scratch) {
                 Ok(v) => Ok(ravel::Optional::Some(v)),
-                Err(e) => Err(Error::new(self.reader.pos, Kind::Schema(e)).positioned(self.reader.input, self.offset)),
+                Err(e) => Err(schema(self.reader.input, start, self.reader.pos, e)),
             }
             Ok(false) => Ok(ravel::Optional::None),
             Err(e) => Err(e),
@@ -590,7 +632,7 @@ impl<'a, const N: usize> Deserializer<'a, N> {
     pub fn into_iter<'b, T: Deserialize, const E: usize, const B: usize>(
         self, doc: &'b mut Document<E, B>,
     ) -> TypedStream<'a, 'b, T, N, E, B> {
-        TypedStream { stream: self.stream, doc, decode: ravel::from_value::<T, E, B> }
+        TypedStream { stream: self.stream, doc, decode: ravel::from_value_with_path::<T, E, B> }
     }
 }
 
@@ -598,7 +640,7 @@ impl<'a, const N: usize> Deserializer<'a, N> {
 pub struct TypedStream<'a, 'b, T, const N: usize, const E: usize, const B: usize> {
     stream: StreamDeserializer<'a, N>,
     doc: &'b mut Document<E, B>,
-    decode: fn(&Document<E, B>) -> Result<T, ravel::Error>,
+    decode: fn(&Document<E, B>) -> Result<T, ravel::PathError>,
 }
 
 impl<'a, 'b, T, const N: usize, const E: usize, const B: usize> TypedStream<'a, 'b, T, N, E, B> {
@@ -617,7 +659,7 @@ impl<'a, 'b, T, const N: usize, const E: usize, const B: usize> TypedStream<'a, 
                     let offset = self.stream.offset;
                     self.stream.failed = true;
                     self.stream.offset = start;
-                    core::Option::Some(Err(Error::new(offset, Kind::Schema(e)).positioned(self.stream.reader.input, offset)))
+                    core::Option::Some(Err(schema(self.stream.reader.input, start, offset, e)))
                 }
             }
         }

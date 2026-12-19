@@ -21,6 +21,10 @@ truncations, invalid UTF-8, malformed escapes, numbers, nested containers
 and whitespace. Parse outcomes, syntax and EOF classifications, diagnostic
 text and byte positions matched for that corpus.
 
+Compared 1,320 nested record and sequence cases against serde_json
+with serde_path_to_error. Field paths and line and column matched for
+the tested successes, wrong types, missing fields and integer overflows.
+
 ## Remaining differences
 
 * `Value` borrows a Ravel document. Mutable cursors operate on that
@@ -30,9 +34,9 @@ text and byte positions matched for that corpus.
   `to_vec` produces a bounded buffer. A failed serialization may have
   written a prefix. Discard it on error.
 * Error offsets are zero-based bytes. The parser also saves line and
-  column on errors. Typed decoding happens after parsing the document,
-  so a schema failure can point to the end of the input and omit the
-  field path reported by Serde.
+  column on errors. Schema paths fit 128 bytes. Custom decoders can
+  omit child locations. A syntax error later in a document can take
+  precedence over a schema mismatch earlier in the input.
 
 ## Reproducing the checks
 

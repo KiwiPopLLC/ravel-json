@@ -168,10 +168,17 @@ Use `error.line()`, `error.column()` and `error.message()` when the input
 is no longer available. The document parser saves positions only on failure.
 Line numbers start at one. Columns count bytes through the offending token.
 EOF in empty input is line 1 column 0, and EOF after a newline is column 0
-on the next line. For a typed mismatch the saved position is the end of
-the parsed value before trailing whitespace. The message has a fixed
+on the next line. For a typed mismatch the parser uses the failed child token to calculate
+the saved position, while the raw offset retains the cursor position. The message has a fixed
 64-byte buffer and a public `len`. It excludes the position and input
 contents. Schema failures retain the detailed cause in `Kind::Schema`.
+
+For schema failures, `error.path()` exposes the Ravel diagnostic path,
+for example `rows[1].id`. Use `as_bytes()` up to `len()` and check
+`is_truncated()` for the 128-byte limit. The path can contain untrusted
+map keys. A missing key points to the containing object. The parser
+rescans a validated input only on error to locate the child token.
+A typed stream reports absolute positions even after earlier values.
 
 The original `location(input, len)` still reports the one-based position of
 the raw offset. For example, a malformed four-digit Unicode escape can

@@ -19,7 +19,7 @@ impl Error {
             Kind::Schema(_) => Reason::Data,
             Kind::Syntax => Reason::Value,
         };
-        Error { offset, kind, line: 0, column: 0, reason }
+        Error { offset, kind, line: 0, column: 0, reason, path: ravel::Path::new() }
     }
 
     /// One-based input line. Zero means no source position was available.
