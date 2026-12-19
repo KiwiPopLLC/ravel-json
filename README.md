@@ -313,3 +313,7 @@ fragment past the input buffer's lifetime. Both preserve interior
 spacing, escapes and number spelling. `get()` borrows the array and
 length, `as_raw()` returns a view suitable for a writer or deserializer,
 and `into_inner()` moves the array and length out.
+
+Named structs can use Ravel's eight Serde field naming rules. The
+[round-trip tests](tests/derive.rt) cover `rename_all` with aliases,
+explicit renames, strict validation, defaults and conditional omission.

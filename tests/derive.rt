@@ -21,6 +21,7 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    let rc = rename_rules(); if rc != 0 { return rc; }
     let rc = newtypes(); if rc != 0 { return rc; }
     if !checked(b"{\"id\":7}", b"{\"key\":7}") { return 201; }
     if !checked(b"[7]", b"{\"key\":7}") { return 202; }
@@ -361,4 +362,72 @@ fn newtypes() -> u8 {
     if !wrapped(b"{\"type\":\"Open\",\"id\":1,\"type\":\"Open\"}", b"") { return 222; }
     if !wrapped(b"{\"type\":\"Numbers\",\"x\":0,\"y\":1,\"z\":2}", b"") { return 223; }
     0
+}
+
+ravel::record! {
+    #[ravel(rename_all = "lowercase")]
+    struct Style0 { user_id: u8 }
+}
+ravel::record! {
+    #[ravel(rename_all = "UPPERCASE")]
+    struct Style1 { user_id: u8 }
+}
+ravel::record! {
+    #[ravel(rename_all = "PascalCase")]
+    struct Style2 { user_id: u8 }
+}
+ravel::record! {
+    #[ravel(rename_all = "camelCase")]
+    struct Style3 { user_id: u8 }
+}
+ravel::record! {
+    #[ravel(rename_all = "snake_case")]
+    struct Style4 { user_id: u8 }
+}
+ravel::record! {
+    #[ravel(rename_all = "SCREAMING_SNAKE_CASE")]
+    struct Style5 { user_id: u8 }
+}
+ravel::record! {
+    #[ravel(rename_all = "kebab-case")]
+    struct Style6 { user_id: u8 }
+}
+ravel::record! {
+    #[ravel(rename_all = "SCREAMING-KEBAB-CASE")]
+    struct Style7 { user_id: u8 }
+}
+
+fn rename_rules() -> u8 {
+    if !encoded::<Style0, 13, 13>(b"{\"user_id\":7}", b"{\"user_id\":7}") { return 231; }
+    if !encoded::<Style1, 13, 13>(b"{\"USER_ID\":7}", b"{\"USER_ID\":7}") { return 232; }
+    if !encoded::<Style2, 12, 12>(b"{\"UserId\":7}", b"{\"UserId\":7}") { return 233; }
+    if !encoded::<Style3, 12, 12>(b"{\"userId\":7}", b"{\"userId\":7}") { return 234; }
+    if !encoded::<Style4, 13, 13>(b"{\"user_id\":7}", b"{\"user_id\":7}") { return 235; }
+    if !encoded::<Style5, 13, 13>(b"{\"USER_ID\":7}", b"{\"USER_ID\":7}") { return 236; }
+    if !encoded::<Style6, 13, 13>(b"{\"user-id\":7}", b"{\"user-id\":7}") { return 237; }
+    if !encoded::<Style7, 13, 13>(b"{\"USER-ID\":7}", b"{\"USER-ID\":7}") { return 238; }
+    if !profile(b"{\"userId\":7,\"seen\":3}", b"{\"userId\":7,\"seen\":3}") { return 239; }
+    if !profile(b"{\"old\":7,\"seen\":3,\"retryCount\":1}", b"{\"userId\":7,\"seen\":3,\"retryCount\":1}") { return 240; }
+    if !profile(b"{\"user_id\":7,\"seen\":3}", b"") { return 241; }
+    if !profile(b"{\"userId\":7,\"old\":7,\"seen\":3}", b"") { return 242; }
+    if !profile(b"[7,3,0]", b"{\"userId\":7,\"seen\":3}") { return 243; }
+    0
+}
+
+ravel::record! {
+    #[ravel(deny_unknown_fields, rename_all = "camelCase")]
+    struct Profile {
+        #[ravel(alias = "old")]
+        user_id: u8,
+        #[ravel(rename = "seen")]
+        seen_count: u8,
+        #[ravel(skip_serializing_if = no_retries, default = 0)]
+        retry_count: u8,
+    }
+}
+
+fn no_retries(n: &u8) -> bool { *n == 0 }
+
+fn profile<const N: usize, const M: usize>(bytes: &[u8; N], expected: &[u8; M]) -> bool {
+    encoded::<Profile, N, M>(bytes, expected)
 }
