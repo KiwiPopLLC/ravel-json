@@ -6,7 +6,7 @@ use ravel_json::io::{Read, Write};
 struct Id(u32);
 
 #[derive(Serialize, Deserialize, Drop)]
-enum Event { Reset, Count(Id), Sample { value: Number, ok: bool } }
+enum Event { Reset, Count(Id), Pair(u8, bool), Triple(i32, u8, bool), Sample { value: Number, ok: bool } }
 
 #[derive(Drop)]
 struct Reader<'a, const N: usize> {
@@ -50,7 +50,43 @@ fn matches<const N: usize>(bytes: &[u8; 128], n: usize, data: &[u8; N]) -> bool 
     true
 }
 
+fn event<const N: usize>(input: &[u8; N]) -> Result<Event, Error> {
+    let mut doc = Document::<32, 128>::new();
+    ravel_json::from_str(input, N, &mut doc)
+}
+
+fn encoded<const N: usize>(value: Event, expected: &[u8; N]) -> bool {
+    let bytes: Result<Buffer<128>, Error> = to_vec(&value);
+    match bytes { Ok(b) => matches(b.bytes(), b.len(), expected), Err(_) => false }
+}
+
+fn variants() -> u8 {
+    match event(b"{\"Reset\":null}") {
+        Ok(e) => if !encoded(e, b"\"Reset\"") { return 231; }, _ => return 232,
+    }
+    let pair = b"{\"Pair\":[7,true]}";
+    match event(pair) {
+        Ok(e) => if !encoded(e, pair) { return 233; }, _ => return 234,
+    }
+    match event(b"{\"Triple\":[-1,2,true]}") {
+        Ok(Event::Triple(-1, 2, true)) => {}, _ => return 235,
+    }
+    match event(b"{\"Sample\":[42,true]}") {
+        Ok(e) => if !encoded(e, b"{\"Sample\":{\"value\":42,\"ok\":true}}") { return 236; },
+        _ => return 237,
+    }
+    if let Ok(_) = event(b"{\"Pair\":[7]}") { return 238; }
+    if let Ok(_) = event(b"{\"Pair\":[7,true,0]}") { return 239; }
+    if let Ok(_) = event(b"{\"Pair\":[7,1]}") { return 240; }
+    if let Ok(_) = event(b"{\"Reset\":false}") { return 241; }
+    if let Ok(_) = event(b"{\"Sample\":[42,true,0]}") { return 242; }
+    if let Ok(_) = event(b"{\"Sample\":[42]}") { return 243; }
+    0
+}
+
 pub fn run() -> u8 {
+    let code = variants();
+    if code != 0 { return code; }
     let input = b"[\"Reset\",{\"Count\":42},{\"Sample\":{\"value\":-1.010E+23,\"ok\":true}}]";
     let mut doc = Document::<64, 256>::new();
     let mut bytes = [0u8; 128];
