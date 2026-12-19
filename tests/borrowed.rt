@@ -1,0 +1,96 @@
+use ravel::{BorrowDeserialize, BorrowedStr, BorrowedBytes, Optional, Serialize, Document};
+use ravel_json::{from_slice_borrowed, StreamDeserializer, to_writer};
+
+#[derive(Serialize, BorrowDeserialize, Drop)]
+struct Item<T, U> { name: T, pair: (u32, U), extra: Optional<T> }
+
+type View<'a> = Item<BorrowedStr<'a, 128>, BorrowedBytes<'a, 128>>;
+
+fn decode<'a, const N: usize>(input: &[u8; N], doc: &'a mut Document<32, 128>) -> Result<View<'a>, ravel_json::Error> {
+    from_slice_borrowed(input, N, doc)
+}
+
+fn invalid<const N: usize>(input: &[u8; N]) -> bool {
+    let mut doc = Document::<32, 128>::new();
+    match decode(input, &mut doc) { Err(e) => e.is_data(), _ => false }
+}
+
+fn streams<const N: usize>(input: &[u8; N]) -> u8 {
+    let mut stream = match StreamDeserializer::new(input, N) { Ok(v) => v, _ => return 180 };
+    let mut a = Document::<8, 16>::new();
+    let mut b = Document::<8, 16>::new();
+    let first: BorrowedStr<'_, 16> = match stream.next_borrowed(&mut a) {
+        Ok(Optional::Some(v)) => v, _ => return 181,
+    };
+    match stream.next_borrowed::<BorrowedStr<'_, 16>, 8, 16>(&mut b) {
+        Err(e) => if !e.is_data() { return 182; }, _ => return 183,
+    }
+    let last: BorrowedStr<'_, 16> = match stream.next_borrowed(&mut b) {
+        Ok(Optional::Some(v)) => v, _ => return 184,
+    };
+    if !first.equals(b"a", 1) || !last.equals(b"b", 1) { return 185; }
+    match stream.end() { Ok(()) => 0, _ => 186 }
+}
+
+pub fn run() -> u8 {
+    let mixed = mixed_fields(); if mixed != 0 { return mixed; }
+    let code = collection(); if code != 0 { return code; }
+    let mut doc = Document::<32, 128>::new();
+    {
+        let item = match decode(b"{\"name\":\"a\\u0000b\",\"pair\":[42,\"\\u00e9\"]}", &mut doc) {
+            Ok(v) => v, _ => return 190,
+        };
+        if !item.name.equals(b"a\0b", 3) || item.pair.0 != 42 { return 191; }
+        if !item.pair.1.equals(&[195,169], 2) { return 192; }
+        let mut out = [0u8; 128];
+        let n = match to_writer(&item, &mut out) { Ok(v) => v, _ => return 193 };
+        let expected = b"{\"name\":\"a\\u0000b\",\"pair\":[42,[195,169]],\"extra\":null}";
+        let mut i = 0usize;
+        while i < n {
+            if i >= 54 || expected[i] != out[i] { return 194; }
+            i += 1;
+        }
+        if n != 54 { return 195; }
+    }
+    {
+        let item = match decode(b"[\"\",[1,\"a\"],\"x\"]", &mut doc) { Ok(v) => v, _ => return 196 };
+        if !item.name.is_empty() { return 197; }
+        match item.extra { Optional::Some(s) => if !s.equals(b"x", 1) { return 198; }, _ => return 199 }
+    }
+    if !invalid(b"{\"name\":\"a\",\"name\":\"b\",\"pair\":[1,\"x\"]}") { return 200; }
+    if !invalid(b"{\"pair\":[1,\"x\"]}") { return 201; }
+    if !invalid(b"{\"name\":\"a\",\"pair\":[1,[65]]}") { return 202; }
+    match decode(b"{\"name\":\"a\",\"pair\":[1,false]}", &mut doc) {
+        Err(e) => if !e.is_data() || e.path().len() != 7 || e.path().as_bytes()[5] != 49 { return 203; },
+        _ => return 204,
+    }
+    streams(b"\"a\" 123 \"b\"")
+}
+
+fn collection() -> u8 {
+    let mut doc = Document::<32, 128>::new();
+    let input = b"{\"a\":[\"abc\",\"def\"]}";
+    let mut d = match ravel_json::Deserializer::from_slice(input, 19) { Ok(v) => v, _ => return 211 };
+    let values: ravel::Map<ravel::Sequence<BorrowedStr<'_, 128>, 2>, 1> =
+        match d.deserialize_borrowed(&mut doc) { Ok(v) => v, _ => return 212 };
+    if let Err(_) = d.end() { return 213; }
+    let key = match ravel::Text::from_bytes(b"a", 1) { Ok(v) => v, _ => return 214 };
+    let array = match values.get(&key) { Ok(v) => v, _ => return 215 };
+    match array.get(1) { Ok(v) => if !v.equals(b"def", 3) { return 216; }, _ => return 217 }
+    0
+}
+
+#[derive(ravel::Deserialize, Drop)]
+struct Count { n: u32 }
+
+#[derive(BorrowDeserialize, Drop)]
+struct Mixed<T, V> { input: T, index: ravel::Owned<Count>, data: V }
+
+fn mixed_fields() -> u8 {
+    let mut doc = Document::<32, 128>::new();
+    let input = b"[\"ok\",{\"n\":7},[true]]";
+    let data: Mixed<BorrowedStr<'_, 128>, ravel::ValueRef<'_, 32, 128>> =
+        match ravel_json::from_str_borrowed(input, 21, &mut doc) { Ok(v) => v, _ => return 220 };
+    if !data.input.equals(b"ok", 2) || data.index.0.n != 7 { return 221; }
+    match data.data.borrowed_element::<bool>(0) { Ok(true) => 0, _ => 222 }
+}

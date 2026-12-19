@@ -65,3 +65,6 @@ pub use location::{Category, Location, Message};
 
 pub mod io;
 pub use io::{Buffer, from_reader, to_vec, to_vec_pretty};
+pub use read::from_slice_borrowed;
+pub use read::from_slice_borrowed as from_str_borrowed;
+pub use ravel::from_value_borrowed;

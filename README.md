@@ -101,6 +101,32 @@ operate in place. See the [nested edit tests](tests/edit.rt).
 `from_slice(input, len, &mut doc)` and its alias `from_str` decode any `ravel::Deserialize` type. The typed result owns its data. `from_value` and `to_value` convert between a document and a typed value. The [compiled examples](tests/general.rt) include nested tuples, optional fields and tagged results. The [enum fixtures](tests/buffers.rt) cover externally tagged tuple variants, malformed payloads and alternative input forms. For example, `{"Sample":[42,true]}` decodes to a named variant that serializes as `{"Sample":{"value":42,"ok":true}}`. These tests require the matching Ravel derive changes.
 The [derived client example](tests/derive.rt) combines `#[derive(Serialize, Deserialize, Drop)]` with `ravel::record!` for field renaming, missing defaults and skipped local state.
 
+To borrow typed fields, use `from_slice_borrowed` or `from_str_borrowed`.
+The parser decodes escapes into the document. Returned fields borrow
+that document, so the original input may go out of scope. This matches
+decoding from a borrowed serde_json Value, including escaped strings.
+The document must stay alive and unchanged until the last use of the
+result.
+
+```rust
+use ravel::{BorrowDeserialize, BorrowedStr, Document};
+use ravel_json::{Error, from_slice_borrowed};
+
+#[derive(BorrowDeserialize, Drop)]
+struct User<T> { name: T, active: bool }
+
+fn read<'a, const N: usize>(input: &[u8; N], doc: &'a mut Document<16, 256>)
+    -> Result<User<BorrowedStr<'a, 256>>, Error> {
+    from_slice_borrowed(input, N, doc)
+}
+```
+
+Use `from_value_borrowed` with an already parsed document. For a stream
+use `StreamDeserializer::next_borrowed` or `Deserializer::deserialize_borrowed`.
+Keep separate documents to retain multiple records. The byte view accepts
+a decoded string and serializes as a numeric array. Use an owned byte
+buffer for input arrays. See [borrowed records](tests/borrowed.rt).
+
 A typed `char` accepts exactly one Unicode scalar, either literal or
 escaped. A paired UTF-16 surrogate escape counts as one scalar. An
 unpaired surrogate is a syntax error. Empty and multi-scalar strings

@@ -550,6 +550,16 @@ pub fn from_slice<T: Deserialize, const N: usize, const E: usize, const B: usize
     }
 }
 
+pub fn from_slice_borrowed<'de, T: ravel::BorrowDeserialize<'de, E, B>, const N: usize, const E: usize, const B: usize>(
+    input: &[u8; N], len: usize, scratch: &'de mut Document<E, B>,
+) -> Result<T, Error> {
+    if let Err(e) = parse_value(input, len, scratch) { return Err(e); }
+    match ravel::from_value_borrowed(scratch) {
+        Ok(v) => Ok(v),
+        Err(e) => Err(schema(input, 0, len, e)),
+    }
+}
+
 pub(crate) fn parse_token<const N: usize, const E: usize, const B: usize>(
     input: &[u8; N], len: usize, out: &mut Document<E, B>,
 ) -> Result<(), Error> {
@@ -592,6 +602,20 @@ impl<'a, const N: usize> StreamDeserializer<'a, N> {
             Err(e) => Err(e),
         }
     }
+
+    pub fn next_borrowed<'de, T: ravel::BorrowDeserialize<'de, E, B>, const E: usize, const B: usize>(
+        &mut self, scratch: &'de mut Document<E, B>,
+    ) -> Result<ravel::Optional<T>, Error> {
+        let start = self.reader.pos;
+        match self.next(scratch) {
+            Ok(true) => match ravel::from_value_borrowed(scratch) {
+                Ok(v) => Ok(ravel::Optional::Some(v)),
+                Err(e) => Err(schema(self.reader.input, start, self.reader.pos, e)),
+            }
+            Ok(false) => Ok(ravel::Optional::None),
+            Err(e) => Err(e),
+        }
+    }
 }
 
 /// Incremental typed decoding. The caller supplies a reusable document when
@@ -623,6 +647,16 @@ impl<'a, const N: usize> Deserializer<'a, N> {
         &mut self, doc: &mut Document<E, B>,
     ) -> Result<T, Error> {
         match self.stream.next_as(doc) {
+            Ok(ravel::Optional::Some(v)) => Ok(v),
+            Ok(ravel::Optional::None) => Err(self.stream.reader.error(Kind::UnexpectedEnd)),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn deserialize_borrowed<'de, T: ravel::BorrowDeserialize<'de, E, B>, const E: usize, const B: usize>(
+        &mut self, doc: &'de mut Document<E, B>,
+    ) -> Result<T, Error> {
+        match self.stream.next_borrowed(doc) {
             Ok(ravel::Optional::Some(v)) => Ok(v),
             Ok(ravel::Optional::None) => Err(self.stream.reader.error(Kind::UnexpectedEnd)),
             Err(e) => Err(e),

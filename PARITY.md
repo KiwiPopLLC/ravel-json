@@ -37,6 +37,14 @@ rejection or reserialized output. The macro rejects non-unit, non-final
 and fully untagged uses of `other`. Combining it with a skip policy on
 the same variant is unsupported.
 
+[Borrowed records](tests/borrowed.rt) follow deserialization from
+[`&serde_json::Value`](https://docs.rs/serde_json/latest/serde_json/value/enum.Value.html).
+Compared 6,720 object and positional inputs for acceptance and serialized
+output. Cases included long strings, escaped Unicode, embedded nulls,
+borrowed byte strings, optional fields and integer range failures.
+Borrowing starts after parsing into the document. Direct string slices
+of the original encoded JSON are outside this API.
+
 ## Remaining differences
 
 * `Value` borrows a Ravel document. Mutable cursors operate on that
