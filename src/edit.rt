@@ -7,7 +7,7 @@ use crate::read::model;
 use ravel::{Deserializer, Serialize, Serializer};
 
 #[derive(Clone, Copy)]
-enum Operation { Add, Replace, Remove }
+enum Operation { Add, Replace, Remove, Set }
 
 /// Return the matching entry ordinal. For a new key, use the insertion
 /// point at the end. Refuse to pick between duplicate keys.
@@ -72,11 +72,21 @@ fn rewrite<T: Serialize, const E: usize, const B: usize, const N: usize, S: Seri
     let mut value = *root;
     let remove = match op { Operation::Remove => true, _ => false };
     if remove && cursor.done() { return Err(model(ravel::Error::Unbalanced, 0)); }
+    let setting = match op { Operation::Set => true, _ => false };
+    let mut missing = false;
+    let mut created = 0usize;
     while !cursor.done() {
+        if setting && (missing || value.is_null()) {
+            if let Err(e) = cursor.advance() { return Err(e); }
+            if let Err(e) = out.serialize_map() { return Err(model(e, cursor.start)); }
+            if let Err(e) = out.serialize_str(&cursor.key, cursor.size) { return Err(model(e, cursor.start)); }
+            created += 1;
+            continue;
+        }
         if let Err(e) = cursor.advance() { return Err(e); }
         let at = cursor.start;
         let adding = match op { Operation::Add => cursor.done(), _ => false };
-        let index = match locate(&value, cursor, adding) { Ok(i) => i, Err(e) => return Err(e) };
+        let index = match locate(&value, cursor, adding || (setting && value.is_object())) { Ok(i) => i, Err(e) => return Err(e) };
         if depth == E { return Err(model(ravel::Error::Capacity, at)); }
 
         let open = if value.is_object() { out.serialize_map() } else { out.serialize_seq() };
@@ -89,7 +99,9 @@ fn rewrite<T: Serialize, const E: usize, const B: usize, const N: usize, S: Seri
         // Inserting into an array shifts the original element to the right.
         resume[depth] = if index == value.len() || (adding && value.is_array()) { index } else { index + 1 };
         depth += 1;
-        if !cursor.done() {
+        if !cursor.done() && setting && index == value.len() {
+            missing = true;
+        } else if !cursor.done() {
             value = if value.is_object() {
                 match value.get_entry(index) { Ok(pair) => pair.1, Err(e) => return Err(model(e, at)) }
             } else {
@@ -99,6 +111,10 @@ fn rewrite<T: Serialize, const E: usize, const B: usize, const N: usize, S: Seri
     }
     if !remove {
         if let Err(e) = item.serialize(out) { return Err(model(e, cursor.start)); }
+    }
+    while created != 0 {
+        if let Err(e) = out.end() { return Err(model(e, cursor.start)); }
+        created -= 1;
     }
     while depth != 0 {
         depth -= 1;
@@ -143,4 +159,47 @@ pub fn remove<const E: usize, const B: usize, const N: usize, const O: usize, co
     root: &Value<'_, E, B>, path: &[u8; N], len: usize, out: &mut Document<O, P>,
 ) -> Result<(), Error> {
     apply(root, path, len, Operation::Remove, &(), out)
+}
+
+/// Stage edits privately. Only a fully successful batch can publish its document.
+pub struct Batch<const E: usize, const B: usize> {
+    current: Document<E, B>,
+    scratch: Document<E, B>,
+    failed: bool,
+}
+
+impl<const E: usize, const B: usize> Batch<E, B> {
+    pub fn new<T: Serialize>(source: &T) -> Result<Self, Error> {
+        let mut current = Document::new();
+        if let Err(e) = crate::to_value(source, &mut current) { return Err(model(e, 0)); }
+        Ok(Batch { current, scratch: Document::new(), failed: false })
+    }
+
+    fn step<T: Serialize, const N: usize>(&mut self, path: &[u8; N], op: Operation, item: &T) -> Result<(), Error> {
+        if self.failed { return Err(model(ravel::Error::Unbalanced, 0)); }
+        self.failed = true;
+        let root = match self.current.root() { Ok(v) => v, Err(e) => return Err(model(e, 0)) };
+        if let Err(e) = apply(&root, path, N, op, item, &mut self.scratch) { return Err(e); }
+        core::mem::swap(&mut self.current, &mut self.scratch);
+        self.failed = false;
+        Ok(())
+    }
+
+    /// Create intermediate objects only for missing keys or null. Array indices must exist.
+    pub fn set<T: Serialize, const N: usize>(&mut self, path: &[u8; N], item: &T) -> Result<(), Error> {
+        self.step(path, Operation::Set, item)
+    }
+
+    pub fn add<T: Serialize, const N: usize>(&mut self, path: &[u8; N], item: &T) -> Result<(), Error> {
+        self.step(path, Operation::Add, item)
+    }
+
+    pub fn remove<const N: usize>(&mut self, path: &[u8; N]) -> Result<(), Error> {
+        self.step(path, Operation::Remove, &())
+    }
+
+    pub fn finish(self) -> Result<Document<E, B>, Error> {
+        if self.failed { return Err(model(ravel::Error::Unbalanced, 0)); }
+        Ok(self.current)
+    }
 }

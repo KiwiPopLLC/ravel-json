@@ -104,11 +104,15 @@ macro_rules! json {
         $crate::json!(@value builder, $root);
         builder.finish()
     }};
-    (@value $b:ident, { $($key:literal : $item:tt),* $(,)? }) => {{
+    ($doc:expr, $root:expr $(,)?) => {{
+        let mut builder = $crate::Builder::new($doc);
+        builder.value(&($root));
+        builder.finish()
+    }};
+    (@value $b:ident, { $($key:tt : $item:tt),* $(,)? }) => {{
         $b.open(true);
         $(
-            $crate::json!(@copy $b, $key);
-            $b.key();
+            $crate::json!(@key $b, $key);
             $crate::json!(@value $b, $item);
         )*
         $b.close();
@@ -117,6 +121,48 @@ macro_rules! json {
         $b.open(false);
         $($crate::json!(@value $b, $item);)*
         $b.close();
+    }};
+    // Keep the single-token fast path above. Consume mixed expressions
+    // one at a time, testing for a complete JSON token before a Rust expr.
+    (@value $b:ident, { $($body:tt)* }) => {{
+        $b.open(true);
+        $crate::json!(@members $b, $($body)* ,);
+        $b.close();
+    }};
+    (@value $b:ident, [ $($body:tt)* ]) => {{
+        $b.open(false);
+        $crate::json!(@items $b, $($body)* ,);
+        $b.close();
+    }};
+    (@key $b:ident, ($key:expr)) => {{
+        if $b.ready() { $b.value(&($key)); }
+    }};
+    (@key $b:ident, $key:ident) => {{
+        if $b.ready() { $b.value(&$key); }
+    }};
+    (@key $b:ident, $key:literal) => {{
+        $crate::json!(@copy $b, $key);
+        $b.key();
+    }};
+    (@members $b:ident, $(,)?) => { () };
+    (@members $b:ident, $key:tt : $item:tt, $($tail:tt)*) => {{
+        $crate::json!(@key $b, $key);
+        $crate::json!(@value $b, $item);
+        $crate::json!(@members $b, $($tail)*);
+    }};
+    (@members $b:ident, $key:tt : $item:expr, $($tail:tt)*) => {{
+        $crate::json!(@key $b, $key);
+        if $b.ready() { $b.value(&($item)); }
+        $crate::json!(@members $b, $($tail)*);
+    }};
+    (@items $b:ident, $(,)?) => { () };
+    (@items $b:ident, $item:tt, $($tail:tt)*) => {{
+        $crate::json!(@value $b, $item);
+        $crate::json!(@items $b, $($tail)*);
+    }};
+    (@items $b:ident, $item:expr, $($tail:tt)*) => {{
+        if $b.ready() { $b.value(&($item)); }
+        $crate::json!(@items $b, $($tail)*);
     }};
     (@value $b:ident, ($item:expr)) => {{
         if $b.ready() { $b.value(&($item)); }

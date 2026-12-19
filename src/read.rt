@@ -479,3 +479,14 @@ impl<'a, const N: usize> StreamDeserializer<'a, N> {
         }
     }
 }
+
+/// Keep syntax offsets and annotate schema failures at the innermost field or index.
+pub fn from_slice_detailed<T: Deserialize, const N: usize, const E: usize, const B: usize>(
+    input: &[u8; N], len: usize, scratch: &mut Document<E, B>,
+) -> Result<T, Error> {
+    if let Err(e) = parse_value(input, len, scratch) { return Err(e); }
+    match scratch.decode_detailed() {
+        Ok(value) => Ok(value),
+        Err(e) => Err(model(e, len)),
+    }
+}

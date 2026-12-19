@@ -1,11 +1,11 @@
 //! JSON values, typed decoding, streaming and serialization in caller storage.
 mod read;
-pub use read::{parse, decode, parse_value, from_slice, StreamDeserializer};
+pub use read::{parse, decode, parse_value, from_slice, from_slice_detailed, StreamDeserializer};
 pub use read::from_slice as from_str;
 mod write;
 pub use write::{quote, write, encode, Serializer, to_writer, to_writer_pretty};
 pub use write::{to_writer as to_string, to_writer_pretty as to_string_pretty};
-pub use ravel::{Decimal as Number, Document, ValueRef as Value, Kind as ValueKind, from_value};
+pub use ravel::{Decimal as Number, Document, OwnedValue, ValueRef as Value, Kind as ValueKind, from_value};
 mod value;
 pub use value::to_value;
 
@@ -46,7 +46,7 @@ mod literal;
 pub use literal::Builder;
 
 mod edit;
-pub use edit::{replace, add, remove};
+pub use edit::{Batch, replace, add, remove};
 
 mod raw;
 pub use raw::{RawValue, from_raw, to_raw_value};
