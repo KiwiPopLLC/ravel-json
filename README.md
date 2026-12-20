@@ -6,11 +6,14 @@ For generic field and element helpers, import `ravel::DeserializerExt` or `ravel
 
 ## Dynamically allocated trees
 
-Use [Ravel PR 12](https://github.com/KiwiPopLLC/ravel/pull/12) or its merged
-revision. `parse_dynamic(input, len)` returns an owned `DynamicDocument`
-with growing node and scalar storage. It uses a temporary page mapping of
-twice the input array capacity rounded up to whole pages, released before
-return. No input or scratch borrow survives parsing.
+Use [Ravel PR 13](https://github.com/KiwiPopLLC/ravel/pull/13) or its merged revision. `parse_dynamic(input, len)` returns an owned `DynamicDocument`
+with growing node and scalar storage. Temporary storage grows with the
+deepest container and the longest decoded string. Number tokens come
+directly from the input. No input or scratch borrow survives parsing.
+
+Use `parse_bytes(&[u8])` to parse a runtime-sized byte slice.
+`from_bytes::<T>` and `from_str_dynamic::<T>` decode a typed value
+from a byte slice or UTF-8 string. Both require exactly one JSON value.
 
 ```rattle
 use ravel::Deserializer;
@@ -20,8 +23,24 @@ let doc = ravel_json::parse_dynamic(b"[1,true]", 8);
 Call `root()` on the successful document and use `get`, `get_index`,
 `get_entry` or `decode` on the borrowed `DynamicValue`. Lookup chooses the
 last duplicate. Serialization and entry iteration preserve every occurrence.
-`to_bytes(&root)` grows its output and supports 128 open containers.
+`pointer_dynamic(&root, path, len)` follows RFC 6901 paths with the same
+escaping, array-index checks and byte offsets as `pointer`. It keeps the
+dynamic tree's last-key lookup behavior. Use `scalar_str()` on the result
+to borrow decoded strings and exact number tokens. `to_bytes(&root)`
+and `to_bytes_pretty(&root)` grow both output and container storage. Pretty output uses two spaces per nesting level.
 See [the dynamic tests](tests/dynamic.rt) for large arrays and long strings.
+
+`to_dynamic(&value)` and `from_dynamic(&doc)` convert typed data to and
+from an owned tree. `from_slice_dynamic` accepts an input array and length.
+`StreamDeserializer::next_dynamic` and `next_dynamic_as` consume one
+whitespace-separated value with temporary scratch space per call.
+A schema error consumes one value. Syntax errors terminate the stream.
+
+Use `DynamicBatch::new(&doc)` to stage `add`, `replace`, `remove` and `set`.
+Each edit rebuilds the tree and uses path-sized stack storage. The last
+matching member wins. Removing it can expose an earlier duplicate.
+`finish()` returns a new document only if all edits succeeded. The source
+stays intact. New values use the JSON convention of null for nonfinite floats.
 
 ## Read any JSON value
 
@@ -142,20 +161,25 @@ counts bytes already transferred. See the [buffer tests](tests/buffers.rt).
 must be separated by JSON whitespace. Each call waits for a separator
 or EOF and buffers one complete value, including its internal whitespace.
 The cursor keeps up to 256 bytes of read-ahead. The entire stream can
-exceed the caller buffer. Size it for the largest single encoded value.
+exceed the caller buffer. Size it for the largest single encoded value,
+or use `next_dynamic()` and `next_dynamic_as::<T>()` for growable records.
+`from_reader_dynamic` reads to EOF and requires one value. These growable
+paths depend on available memory. Use the bounded APIs for a fixed limit.
 `byte_offset()` counts consumed bytes including the first separator.
 I/O, syntax and capacity failures stop the cursor. Schema errors allow
 the next read. Dropping the cursor discards unread buffered input.
 
 `to_bytes(&value)` returns an owned `JsonBytes`. Borrow the UTF-8 output
-with `as_bytes()`. Storage grows by doubling page mappings and is released
-on drop. The compact encoder supports 128 open containers. Allocation
-failure or excessive nesting returns `Kind::Capacity`. Existing document
+with `as_bytes()` or `as_str()`. Call `write_to(&mut writer)` to send
+it through `io::Write`. Short writes and interruptions are retried.
+Errors carry the number of bytes accepted. Storage grows by doubling page mappings and is released
+on drop. Frame storage grows with maximum nesting depth. Allocation
+failure returns `Kind::Capacity`. Existing document
 and fixed-buffer APIs keep their original limits.
 
 ## Preserve raw JSON
 
-`from_raw` validates a complete input with a scratch document and returns a `RawValue` borrowing the original bytes. `to_raw_value` borrows a newly serialized output buffer. Use `copy_to` or `Serializer::raw_value` to preserve internal whitespace and escape spelling while excluding surrounding whitespace. [The stream tests](tests/streams.rt) read a raw fragment, reuse the scratch document for typed values and embed the original fragment in an array.
+`from_raw` validates a complete input with a scratch document and returns a `RawValue` borrowing the original bytes. `to_raw_value` borrows a newly serialized output buffer. Use `get()` to borrow the original UTF-8 text, or `copy_to` or `Serializer::raw_value` to preserve internal whitespace and escape spelling while excluding surrounding whitespace. [The stream tests](tests/streams.rt) read a raw fragment, reuse the scratch document for typed values and embed the original fragment in an array.
 
 ## Compatibility helpers
 
@@ -183,9 +207,8 @@ The fast test skips verification. A verified build must pass the contracts, theo
 
 The crate root uses plain Rattle. Modules marked `#![dialect(Rust)]` use runtime bounds and arithmetic checks, and integer casts there can truncate. The proof covers safety under the declared contracts. It allows panics and does not establish complete format correctness. Run the test program as a separate behavior check.
 
-The focused theorem and typing checks pass for
-`--only io-impl-ReaderStream --only grow-` with `--max-type-depth 12`.
-These checks cover reader bounds and the JSON output wrapper under
-Ravel's contracts. The full theorem still needs a proof of the scratch
-mapping in [parse_dynamic](src/read.rt). Ravel's underlying allocation
-and slice operations have separate proof obligations.
+The whole Ravel JSON library passes the theorem and typing steps with
+`--max-type-depth 12` under the declared core and Ravel contracts. This
+includes the dynamic reader, which uses Ravel's growable storage. Ravel's
+allocator, raw pointers and slice construction still have open proof
+obligations. These checks do not cover the application or Linux verdict.

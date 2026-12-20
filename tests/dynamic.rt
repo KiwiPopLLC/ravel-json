@@ -3,6 +3,10 @@ use ravel::{Deserializer, Error};
 use ravel_json::{parse_dynamic, to_bytes};
 
 pub fn run() -> u8 {
+    let new = edits();
+    if new != 0 { return new; }
+    let code = lookup();
+    if code != 0 { return code; }
     let input = b"{\"k\":null,\"k\":[true,42,{\"s\":\"a\\nb\"}]}";
     let doc = match parse_dynamic(input, input.len()) { Ok(d) => d, _ => return 240 };
     let root = match doc.root() { Ok(v) => v, _ => return 241 };
@@ -27,7 +31,78 @@ pub fn run() -> u8 {
     if root.len() != 2049 { return 251; }
     let text = match root.get_index(2048) { Ok(v) => v, _ => return 252 };
     if text.len() != 5118 { return 253; }
+    let owned: ravel::String = match text.decode() { Ok(v) => v, _ => return 181 };
+    let mut batch = match ravel_json::DynamicBatch::new(&big) { Ok(v) => v, _ => return 182 };
+    if let Err(_) = batch.remove(b"/2048") { return 183; }
+    if let Err(_) = batch.add(b"/-", &owned) { return 184; }
+    let edited = match batch.finish() { Ok(v) => v, _ => return 185 };
+    let encoded = match to_bytes(&edited) { Ok(v) => v, _ => return 186 };
+    if encoded.len() != 9218 || encoded.as_bytes()[5120] != b'x' { return 187; }
+    match text.scalar_str() { Ok(s) => if s.len() != 5118 { return 226; }, _ => return 227 }
     let out = match to_bytes(&root) { Ok(v) => v, _ => return 254 };
     if out.len() != 9218 || out.as_bytes()[5120] != b'x' { return 255; }
+    0
+}
+
+fn lookup() -> u8 {
+    use ravel_json::{pointer_dynamic, to_bytes_pretty};
+    let input = b"{\"x/y\":null,\"x/y\":{\"~\":[true,-3,\"\\ud83e\\udd80\"]}}";
+    let doc = match parse_dynamic(input, input.len()) { Ok(d) => d, _ => return 210 };
+    let root = match doc.root() { Ok(v) => v, _ => return 211 };
+    match pointer_dynamic(&root, b"", 0) { Ok(v) => if !v.is_object() { return 212; }, _ => return 213 }
+    let path = b"/x~1y/~0";
+    let array = match pointer_dynamic(&root, path, path.len()) { Ok(v) => v, _ => return 214 };
+    if !array.is_array() { return 215; }
+    if let Ok(_) = pointer_dynamic(&array, b"/01", 3) { return 216; }
+    if let Ok(_) = pointer_dynamic(&root, b"/~2", 3) { return 217; }
+    let num = match pointer_dynamic(&array, b"/1", 2) { Ok(v) => v, _ => return 218 };
+    if !num.is_i64() || num.is_u64() { return 219; }
+    match num.scalar_str() { Ok("-3") => {}, _ => return 220 }
+    let crab = match pointer_dynamic(&array, b"/2", 2) { Ok(v) => v, _ => return 221 };
+    let decoded: Result<Option<char>, Error> = crab.decode();
+    match decoded { Ok(Some('🦀')) => {}, _ => return 222 }
+    let bytes = match to_bytes_pretty(&array) { Ok(v) => v, _ => return 223 };
+    let expected = "[\n  true,\n  -3,\n  \"🦀\"\n]";
+    if bytes.as_bytes() != expected.as_bytes() { return 224; }
+    0
+}
+
+fn edits() -> u8 {
+    let digits = [b'7'; 4097];
+    let number = match ravel_json::parse_bytes(&digits[..]) { Ok(v) => v, _ => return 166 };
+    let encoded = match to_bytes(&number) { Ok(v) => v, _ => return 167 };
+    if encoded.as_bytes() != &digits[..] { return 168; }
+    match ravel_json::parse_bytes(&[b'"', 255, b'"']) { Err(e) => if e.offset != 1 { return 169; }, _ => return 170 }
+    match ravel_json::from_bytes::<bool>(b" ") { Err(e) => if !e.is_eof() { return 171; }, _ => return 172 }
+    let mut nested = [b'['; 1025];
+    nested[512] = b'0';
+    let mut i = 513usize;
+    while i < 1025 { nested[i] = b']'; i += 1; }
+    let deep = match parse_dynamic(&nested, 1025) { Ok(v) => v, _ => return 173 };
+    let back = match to_bytes(&deep) { Ok(v) => v, _ => return 174 };
+    if back.as_bytes() != &nested[..] { return 175; }
+    use ravel_json::{DynamicBatch, StreamDeserializer, from_slice_dynamic};
+    let input = b"{\"a\":1,\"a\":[0,1]}";
+    let doc = match parse_dynamic(input, input.len()) { Ok(v) => v, _ => return 188 };
+    let mut batch = match DynamicBatch::new(&doc) { Ok(v) => v, _ => return 189 };
+    if let Err(_) = batch.replace(b"/a/0", &true) { return 190; }
+    if let Err(_) = batch.add(b"/a/1", &"a\nb") { return 191; }
+    if let Err(_) = batch.remove(b"/a/2") { return 192; }
+    if let Err(_) = batch.set(b"/b/~1", &f64::from_bits(9218868437227405312)) { return 193; }
+    let edited = match batch.finish() { Ok(v) => v, _ => return 194 };
+    let out = match to_bytes(&edited) { Ok(v) => v, _ => return 195 };
+    if out.as_bytes() != "{\"a\":1,\"a\":[true,\"a\\u000ab\"],\"b\":{\"/\":null}}".as_bytes() { return 196; }
+    let mut fail = match DynamicBatch::new(&doc) { Ok(v) => v, _ => return 197 };
+    if let Ok(_) = fail.remove(b"/a/3") { return 198; }
+    if let Ok(_) = fail.finish() { return 199; }
+    let src = b" {} 34 [1,]";
+    let mut stream = match StreamDeserializer::new(src, src.len()) { Ok(v) => v, _ => return 200 };
+    match stream.next_dynamic_as::<bool>() { Err(e) => if !e.is_data() { return 201; }, _ => return 202 }
+    if stream.byte_offset() != 4 { return 203; }
+    match stream.next_dynamic_as::<u32>() { Ok(Some(34)) => {}, _ => return 204 }
+    if let Ok(_) = stream.next_dynamic() { return 205; }
+    match stream.next_dynamic() { Ok(None) => {}, _ => return 206 }
+    match from_slice_dynamic::<u32, 2>(b"42", 2) { Ok(42) => {}, _ => return 207 }
+    if let Ok(_) = parse_dynamic(b"0 1", 3) { return 208; }
     0
 }

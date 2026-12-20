@@ -9,30 +9,39 @@ use ravel::{Deserializer, Serialize, Serializer};
 #[derive(Clone, Copy)]
 enum Operation { Add, Replace, Remove, Set }
 
+fn array<D: Deserializer>(v: &D) -> bool { match v.kind() { ravel::Kind::Array => true, _ => false } }
+fn object<D: Deserializer>(v: &D) -> bool { match v.kind() { ravel::Kind::Object => true, _ => false } }
+fn null<D: Deserializer>(v: &D) -> bool { match v.kind() { ravel::Kind::Null => true, _ => false } }
+
 /// Return the matching entry ordinal. For a new key, use the insertion
-/// point at the end. Refuse to pick between duplicate keys.
-fn locate<const E: usize, const B: usize, const N: usize>(
-    value: &Value<'_, E, B>, path: &Path<'_, N>, adding: bool,
+/// point at the end. Match the lookup policy of each document type.
+fn locate<D: Deserializer, const N: usize>(
+    value: &D, path: &Path<'_, N>, adding: bool, last: bool,
 ) -> Result<usize, Error> {
     let at = path.start;
     let len = value.len();
-    if value.is_array() {
+    if array(value) {
         if adding && path.size == 1 && path.key[0] == b'-' { return Ok(len); }
         let n = match path.index() { Ok(i) => i, Err(e) => return Err(e) };
         if n < len || (adding && n == len) { return Ok(n); }
         return Err(model(ravel::Error::Index, at));
     }
-    if !value.is_object() { return Err(model(ravel::Error::TypeMismatch, at)); }
-    let mut it = match value.children() { Ok(v) => v, Err(e) => return Err(model(e, at)) };
+    if !object(value) { return Err(model(ravel::Error::TypeMismatch, at)); }
+    let mut pos = 0usize;
     let mut i = 0usize;
     let mut found = len;
-    while it.has_next() {
-        let key = match it.next() { Ok(v) => v, Err(e) => return Err(model(e, at)) };
-        if key.equals(&path.key, path.size) {
-            if found != len { return Err(model(ravel::Error::DuplicateKey, at)); }
-            found = i;
+    while i < len {
+        let (key, _) = match value.next_pair(&mut pos) { Ok(v) => v, Err(e) => return Err(model(e, at)) };
+        if key.len() == path.size {
+            let mut bytes = [0u8; N];
+            if let Err(e) = key.copy_to(&mut bytes) { return Err(model(e, at)); }
+            let mut j = 0usize;
+            while j < path.size && bytes[j] == path.key[j] { j += 1; }
+            if j == path.size {
+                if found != len && !last { return Err(model(ravel::Error::DuplicateKey, at)); }
+                found = i;
+            }
         }
-        if let Err(e) = it.next() { return Err(model(e, at)); }
         i += 1;
     }
     if found == len && !adding { return Err(model(ravel::Error::MissingKey, at)); }
@@ -41,20 +50,22 @@ fn locate<const E: usize, const B: usize, const N: usize>(
 
 // Copy complete members [start, end). Children skip their subtrees without
 // recursion. At most two scans are needed to copy the siblings at any level.
-fn copy_range<const E: usize, const B: usize, S: Serializer>(
-    value: &Value<'_, E, B>, start: usize, end: usize, out: &mut S,
+fn copy_range<D: Deserializer + Serialize, S: Serializer>(
+    value: &D, start: usize, end: usize, out: &mut S,
 ) -> Result<(), ravel::Error> {
     if start >= end { return Ok(()); }
-    let mut it = match value.children() { Ok(v) => v, Err(e) => return Err(e) };
+    let mut pos = 0usize;
     let mut i = 0usize;
     while i < end {
-        if value.is_object() {
-            let key = match it.next() { Ok(v) => v, Err(e) => return Err(e) };
+        let child = if object(value) {
+            let (key, child) = match value.next_pair(&mut pos) { Ok(v) => v, Err(e) => return Err(e) };
             if i >= start {
                 if let Err(e) = key.serialize(out) { return Err(e); }
             }
-        }
-        let child = match it.next() { Ok(v) => v, Err(e) => return Err(e) };
+            child
+        } else {
+            match value.next_item(&mut pos) { Ok(v) => v, Err(e) => return Err(e) }
+        };
         if i >= start {
             if let Err(e) = child.serialize(out) { return Err(e); }
         }
@@ -63,11 +74,11 @@ fn copy_range<const E: usize, const B: usize, S: Serializer>(
     Ok(())
 }
 
-fn rewrite<T: Serialize, const E: usize, const B: usize, const N: usize, S: Serializer>(
-    root: &Value<'_, E, B>, cursor: &mut Path<'_, N>, op: Operation, item: &T, out: &mut S,
+fn rewrite<T: Serialize, D: Deserializer + Serialize + Copy, const N: usize, S: Serializer>(
+    root: &D, last: bool, cursor: &mut Path<'_, N>, op: Operation, item: &T, out: &mut S,
 ) -> Result<(), Error> {
-    let mut parents = [*root; E];
-    let mut resume = [0usize; E];
+    let mut parents = [*root; N];
+    let mut resume = [0usize; N];
     let mut depth = 0usize;
     let mut value = *root;
     let remove = match op { Operation::Remove => true, _ => false };
@@ -76,7 +87,7 @@ fn rewrite<T: Serialize, const E: usize, const B: usize, const N: usize, S: Seri
     let mut missing = false;
     let mut created = 0usize;
     while !cursor.done() {
-        if setting && (missing || value.is_null()) {
+        if setting && (missing || null(&value)) {
             if let Err(e) = cursor.advance() { return Err(e); }
             if let Err(e) = out.serialize_map() { return Err(model(e, cursor.start)); }
             if let Err(e) = out.serialize_str(&cursor.key, cursor.size) { return Err(model(e, cursor.start)); }
@@ -86,23 +97,23 @@ fn rewrite<T: Serialize, const E: usize, const B: usize, const N: usize, S: Seri
         if let Err(e) = cursor.advance() { return Err(e); }
         let at = cursor.start;
         let adding = match op { Operation::Add => cursor.done(), _ => false };
-        let index = match locate(&value, cursor, adding || (setting && value.is_object())) { Ok(i) => i, Err(e) => return Err(e) };
-        if depth == E { return Err(model(ravel::Error::Capacity, at)); }
+        let index = match locate(&value, cursor, adding || (setting && object(&value)), last) { Ok(i) => i, Err(e) => return Err(e) };
+        if depth == N { return Err(model(ravel::Error::Capacity, at)); }
 
-        let open = if value.is_object() { out.serialize_map() } else { out.serialize_seq() };
+        let open = if object(&value) { out.serialize_map() } else { out.serialize_seq() };
         if let Err(e) = open { return Err(model(e, at)); }
         if let Err(e) = copy_range(&value, 0, index, out) { return Err(model(e, at)); }
-        if value.is_object() && !(cursor.done() && remove) {
+        if object(&value) && !(cursor.done() && remove) {
             if let Err(e) = out.serialize_str(&cursor.key, cursor.size) { return Err(model(e, at)); }
         }
         parents[depth] = value;
         // Inserting into an array shifts the original element to the right.
-        resume[depth] = if index == value.len() || (adding && value.is_array()) { index } else { index + 1 };
+        resume[depth] = if index == value.len() || (adding && array(&value)) { index } else { index + 1 };
         depth += 1;
         if !cursor.done() && setting && index == value.len() {
             missing = true;
         } else if !cursor.done() {
-            value = if value.is_object() {
+            value = if object(&value) {
                 match value.get_entry(index) { Ok(pair) => pair.1, Err(e) => return Err(model(e, at)) }
             } else {
                 match value.get_index(index) { Ok(v) => v, Err(e) => return Err(model(e, at)) }
@@ -132,7 +143,7 @@ fn apply<T: Serialize, const E: usize, const B: usize, const N: usize, const O: 
 ) -> Result<(), Error> {
     out.clear();
     let mut cursor = match Path::new(path, len) { Ok(v) => v, Err(e) => return Err(e) };
-    if let Err(e) = rewrite(root, &mut cursor, op, item, out) {
+    if let Err(e) = rewrite(root, false, &mut cursor, op, item, &mut crate::value::Tree { doc: out }) {
         out.clear();
         return Err(e);
     }
@@ -194,11 +205,69 @@ impl<const E: usize, const B: usize> Batch<E, B> {
         self.step(path, Operation::Add, item)
     }
 
+    pub fn replace<T: Serialize, const N: usize>(&mut self, path: &[u8; N], item: &T) -> Result<(), Error> {
+        self.step(path, Operation::Replace, item)
+    }
+
     pub fn remove<const N: usize>(&mut self, path: &[u8; N]) -> Result<(), Error> {
         self.step(path, Operation::Remove, &())
     }
 
     pub fn finish(self) -> Result<Document<E, B>, Error> {
+        if self.failed { return Err(model(ravel::Error::Unbalanced, 0)); }
+        Ok(self.current)
+    }
+}
+
+/// Stage edits on an owned tree. Duplicate names select the last member,
+/// just like pointer_dynamic. A failed edit prevents publication.
+pub struct DynamicBatch {
+    current: crate::DynamicDocument,
+    failed: bool,
+}
+
+impl DynamicBatch {
+    pub fn new<T: Serialize>(source: &T) -> Result<Self, Error> {
+        match crate::to_dynamic(source) {
+            Ok(current) => Ok(DynamicBatch { current, failed: false }),
+            Err(e) => Err(model(e, 0)),
+        }
+    }
+
+    fn step<T: Serialize, const N: usize>(&mut self, path: &[u8; N], op: Operation, item: &T) -> Result<(), Error> {
+        if self.failed { return Err(model(ravel::Error::Unbalanced, 0)); }
+        self.failed = true;
+        let mut next = crate::DynamicDocument::new();
+        {
+            let root = match self.current.root() { Ok(v) => v, Err(e) => return Err(model(e, 0)) };
+            let mut cursor = match Path::new(path, N) { Ok(v) => v, Err(e) => return Err(e) };
+            let mut out = crate::value::Tree { doc: &mut next };
+            if let Err(e) = rewrite(&root, true, &mut cursor, op, item, &mut out) { return Err(e); }
+        }
+        if let Err(e) = next.root() { return Err(model(e, N)); }
+        self.current = next;
+        self.failed = false;
+        Ok(())
+    }
+
+    /// Create intermediate objects only for missing keys or null. Array indices must exist.
+    pub fn set<T: Serialize, const N: usize>(&mut self, path: &[u8; N], item: &T) -> Result<(), Error> {
+        self.step(path, Operation::Set, item)
+    }
+
+    pub fn add<T: Serialize, const N: usize>(&mut self, path: &[u8; N], item: &T) -> Result<(), Error> {
+        self.step(path, Operation::Add, item)
+    }
+
+    pub fn replace<T: Serialize, const N: usize>(&mut self, path: &[u8; N], item: &T) -> Result<(), Error> {
+        self.step(path, Operation::Replace, item)
+    }
+
+    pub fn remove<const N: usize>(&mut self, path: &[u8; N]) -> Result<(), Error> {
+        self.step(path, Operation::Remove, &())
+    }
+
+    pub fn finish(self) -> Result<crate::DynamicDocument, Error> {
         if self.failed { return Err(model(ravel::Error::Unbalanced, 0)); }
         Ok(self.current)
     }

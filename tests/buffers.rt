@@ -50,6 +50,8 @@ fn matches<const N: usize>(bytes: &[u8; 128], n: usize, data: &[u8; N]) -> bool 
 }
 
 pub fn run() -> u8 {
+    let code = dynamic_io();
+    if code != 0 { return code; }
     let ahead = read_ahead();
     if ahead != 0 { return ahead; }
     let dynamic = growing();
@@ -175,5 +177,64 @@ fn read_ahead() -> u8 {
     let mut failed = ravel_json::ReaderStream::new(Reader { input: b"1 ", position: 0, interrupt: false, fail: 1 });
     match failed.next(&mut bytes, &mut doc) {
         Err(Error { kind: Kind::Io(-5), offset: 1 }) => 0, _ => 237,
+    }
+}
+
+fn dynamic_io() -> u8 {
+    let result = multiple_chunks();
+    if result != 0 { return result; }
+    let mut bytes = [b'q'; 4101];
+    bytes[0] = b'"';
+    bytes[4097] = b'"';
+    bytes[4098] = b' ';
+    bytes[4099] = b'4';
+    bytes[4100] = b'2';
+    let mut stream = ravel_json::ReaderStream::new(Reader { input: &bytes, position: 0, interrupt: true, fail: 5000 });
+    match stream.next_dynamic_as::<ravel::String>() {
+        Ok(Some(s)) => if s.len() != 4096 || s.as_bytes()[4095] != b'q' { return 131; },
+        _ => return 132,
+    }
+    if stream.byte_offset() != 4099 { return 133; }
+    match stream.next_dynamic_as::<u32>() { Ok(Some(42)) => {}, _ => return 134 }
+    match stream.next_dynamic() { Ok(None) => {}, _ => return 135 }
+    let mut input = Reader { input: &bytes, position: 0, interrupt: true, fail: 5000 };
+    let result: Result<ravel::String, Error> = ravel_json::from_reader_dynamic(&mut input);
+    match result { Err(Error { offset: 4099, kind: Kind::Syntax }) => {}, _ => return 136 }
+    let mut input = Reader { input: b" [1, 2] ", position: 0, interrupt: true, fail: 100 };
+    let result: Result<[u32; 2], Error> = ravel_json::from_reader_dynamic(&mut input);
+    match result { Ok(pair) => if pair[1] != 2 { return 137; }, _ => return 138 }
+    let mut broken = ravel_json::ReaderStream::new(Reader { input: b"1 [1,]", position: 0, interrupt: false, fail: 99 });
+    match broken.next_dynamic_as::<bool>() { Err(e) => if !e.is_data() { return 139; }, _ => return 140 }
+    match broken.next_dynamic() { Err(e) => if e.offset != 5 { return 141; }, _ => return 142 }
+    match broken.next_dynamic() { Ok(None) => {}, _ => return 143 }
+    let mut sink = Writer { bytes: [0u8; 128], sent: 0, interrupt: true, stop: 128 };
+    let out = match ravel_json::to_bytes(&[1u8, 2]) { Ok(v) => v, _ => return 144 };
+    if let Err(_) = out.write_to(&mut sink) { return 145; }
+    if !matches(&sink.bytes, sink.sent, b"[1,2]") { return 146; }
+    match out.as_str() { Ok("[1,2]") => {}, _ => return 147 }
+    match ravel_json::from_str_dynamic::<[u32; 2]>("[1,2]") { Ok(v) => if v[0] != 1 { return 148; }, _ => return 149 }
+    0
+}
+
+struct Partial { count: usize, stop: usize }
+impl Write for Partial {
+    fn write<const N: usize>(&mut self, src: &[u8; N], pos: usize, len: usize) -> Result<usize, isize> {
+        if self.count == self.stop { return Ok(0); }
+        if len == 0 || pos >= N || src[pos] != b'7' { return Err(-5); }
+        self.count += 1;
+        Ok(1)
+    }
+}
+
+fn multiple_chunks() -> u8 {
+    let digits = [b'7'; 523];
+    let doc = match ravel_json::parse_bytes(&digits) { Ok(d) => d, _ => return 151 };
+    let output = match ravel_json::to_bytes(&doc) { Ok(v) => v, _ => return 152 };
+    let mut sink = Partial { count: 0, stop: 523 };
+    if let Err(_) = output.write_to(&mut sink) { return 153; }
+    if sink.count != 523 { return 154; }
+    let mut short = Partial { count: 0, stop: 311 };
+    match output.write_to(&mut short) {
+        Err(Error { offset: 311, kind: Kind::Io(-32) }) => 0, _ => 155,
     }
 }

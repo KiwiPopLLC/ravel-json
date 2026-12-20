@@ -1,4 +1,5 @@
 //! JSON values, typed decoding, streaming and serialization in caller storage.
+mod scratch;
 mod read;
 pub use read::{parse, decode, parse_value, from_slice, from_slice_detailed, StreamDeserializer};
 pub use read::from_slice as from_str;
@@ -7,7 +8,7 @@ pub use write::{quote, write, encode, Serializer, to_writer, to_writer_pretty};
 pub use write::{to_writer as to_string, to_writer_pretty as to_string_pretty};
 pub use ravel::{Decimal as Number, Document, OwnedValue, ValueRef as Value, Kind as ValueKind, from_value};
 mod value;
-pub use value::to_value;
+pub use value::{to_value, to_dynamic, from_dynamic};
 
 #[derive(Drop)]
 pub enum Kind {
@@ -40,13 +41,13 @@ impl Error {
 }
 
 mod pointer;
-pub use pointer::pointer;
+pub use pointer::{pointer, pointer_dynamic};
 
 mod literal;
 pub use literal::Builder;
 
 mod edit;
-pub use edit::{Batch, replace, add, remove};
+pub use edit::{Batch, DynamicBatch, replace, add, remove};
 
 mod raw;
 pub use raw::{RawValue, from_raw, to_raw_value};
@@ -55,11 +56,11 @@ mod location;
 pub use location::{Category, Location};
 
 pub mod io;
-pub use io::{ReaderStream, Buffer, from_reader, to_vec, to_vec_pretty};
+pub use io::{ReaderStream, Buffer, from_reader, from_reader_dynamic, to_vec, to_vec_pretty};
 
 mod grow;
 pub use grow::JsonBytes;
-pub use write::to_bytes;
+pub use write::{to_bytes, to_bytes_pretty};
 
-pub use read::parse_dynamic;
+pub use read::{parse_dynamic, parse_bytes, from_slice_dynamic, from_bytes, from_str_dynamic};
 pub use ravel::{DynamicDocument, DynamicValue};

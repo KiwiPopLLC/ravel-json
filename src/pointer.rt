@@ -73,11 +73,23 @@ impl<'a, const N: usize> Path<'a, N> {
 pub fn pointer<'a, const E: usize, const B: usize, const N: usize>(
     root: &Value<'a, E, B>, path: &[u8; N], len: usize,
 ) -> Result<Value<'a, E, B>, Error> {
+    traverse(*root, path, len)
+}
+
+/// RFC 6901 lookup with the dynamic document's last-key semantics.
+pub fn pointer_dynamic<'a, const N: usize>(
+    root: &crate::DynamicValue<'a>, path: &[u8; N], len: usize,
+) -> Result<crate::DynamicValue<'a>, Error> {
+    traverse(*root, path, len)
+}
+
+fn traverse<D: Deserializer, const N: usize>(
+    mut value: D, path: &[u8; N], len: usize,
+) -> Result<D, Error> {
     let mut cursor = match Path::new(path, len) { Ok(v) => v, Err(e) => return Err(e) };
-    let mut value = *root;
     while !cursor.done() {
         if let Err(e) = cursor.advance() { return Err(e); }
-        let found = if value.is_array() {
+        let found = if let ravel::Kind::Array = value.kind() {
             let position = match cursor.index() { Ok(v) => v, Err(e) => return Err(e) };
             value.get_index(position)
         } else {

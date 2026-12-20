@@ -1,0 +1,39 @@
+#![dialect(Rust)]
+//! Reuse the initialized prefix between tokens or sibling containers.
+use crate::{Error, Kind};
+
+pub(crate) enum Scratch<'a, T> {
+    Fixed(&'a mut [T]),
+    Growing(ravel::Growable<T>),
+}
+
+impl<'a, T: Copy> Scratch<'a, T> {
+    pub(crate) fn growing() -> Self { Scratch::Growing(ravel::Growable::new()) }
+
+    pub(crate) fn bytes(&self) -> &[T] {
+        match self {
+            Scratch::Fixed(buf) => &**buf,
+            Scratch::Growing(v) => v.as_slice(),
+        }
+    }
+
+    pub(crate) fn put(&mut self, i: usize, value: T, at: usize) -> Result<(), Error> {
+        match self {
+            Scratch::Fixed(buf) => {
+                if i >= buf.len() { return Err(Error { offset: at, kind: Kind::Capacity }); }
+                buf[i] = value;
+            }
+            Scratch::Growing(v) => {
+                if i == v.len() {
+                    if let Err(_) = v.push(value) { return Err(Error { offset: at, kind: Kind::Capacity }); }
+                } else {
+                    match v.get_mut(i) {
+                        Ok(slot) => *slot = value,
+                        Err(_) => return Err(Error { offset: at, kind: Kind::Capacity }),
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
