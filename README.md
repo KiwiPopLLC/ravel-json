@@ -154,6 +154,18 @@ to collect extra fields into a flattened map.
 
 Call `to_writer(&value, output)` or `to_writer_pretty` on any `ravel::Serialize` type, including a borrowed subtree. The aliases `to_string` and `to_string_pretty` use the same borrowed UTF-8 output arrays. Read only the first `n` bytes on `Ok(n)`. Discard partial output on error. Pretty output uses two spaces per level. `Serializer::new` and `Serializer::pretty` support direct event writes. Call `finish()` after writing one balanced value. A serializer uses one frame slot per output byte of capacity.
 
+### Typed object keys
+
+Import `ravel_json::key_pairs` and apply `#[ravel(with = key_pairs)]`
+to a `ravel::Growable<(K, V)>` field. The adapter represents the pairs
+as an object, retaining the order and multiplicity of keys. String and
+character keys use their ordinary spelling. Booleans use lowercase names.
+Numeric keys must be valid decimal tokens and fit their declared type.
+The numeric key adapter uses 128 bytes of scratch. Use string keys for
+longer identifiers. A unit enum can opt in by implementing
+`key_pairs::ObjectKey` with the default methods. Other JSON maps retain
+the string-key rule. See [typed key tests](tests/keys.rt).
+
 ## Owned numbers and buffered I/O
 
 For typed records with longer exact numbers, use `ExactNumber` with

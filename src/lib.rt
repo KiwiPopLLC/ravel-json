@@ -1,5 +1,6 @@
 //! JSON values, typed decoding, streaming and serialization in caller storage.
 pub mod embedded;
+pub mod key_pairs;
 mod scratch;
 mod read;
 pub use read::{parse, decode, parse_value, from_slice, from_slice_detailed, StreamDeserializer};

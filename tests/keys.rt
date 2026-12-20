@@ -1,0 +1,38 @@
+#![dialect(Rust)]
+use ravel::{Deserialize, Growable, Serialize};
+use ravel_json::{from_str_dynamic, key_pairs, to_bytes};
+
+#[derive(Serialize, Deserialize)]
+enum State { Up, Down }
+impl key_pairs::ObjectKey for State {}
+
+#[derive(Serialize, Deserialize)]
+struct Tables {
+    #[ravel(with = key_pairs)]
+    ids: Growable<(i128, bool)>,
+    #[ravel(with = key_pairs)]
+    flags: Growable<(bool, u8)>,
+    #[ravel(with = key_pairs)]
+    states: Growable<(State, char)>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Counts {
+    #[ravel(with = key_pairs)]
+    data: Growable<(u8, u8)>,
+}
+
+pub fn run() -> u8 {
+    let text = r#"{"ids":{"-170141183460469231731687303715884105728":true,"3":false,"3":true},"flags":{"false":9},"states":{"Down":"a"}}"#;
+    let tables = match from_str_dynamic::<Tables>(text) { Ok(v) => v, _ => return 1 };
+    if tables.ids.len() != 3 || tables.ids.as_slice()[0].0 != i128::MIN { return 2; }
+    if tables.flags.as_slice()[0].0 || tables.flags.as_slice()[0].1 != 9 { return 3; }
+    let bytes = match to_bytes(&tables) { Ok(v) => v, _ => return 4 };
+    match bytes.as_str() { Ok(s) => if s != text { return 5; }, _ => return 6 }
+    if let Ok(_) = from_str_dynamic::<Counts>(r#"{"data":{"01":1}}"#) { return 7; }
+    if let Ok(_) = from_str_dynamic::<Counts>(r#"{"data":{"256":1}}"#) { return 8; }
+    if let Ok(_) = from_str_dynamic::<Counts>(r#"{"data":{"1.0":1}}"#) { return 9; }
+    if let Ok(_) = from_str_dynamic::<Counts>(r#"{"data":[[1,2]]}"#) { return 10; }
+    let counts = match from_str_dynamic::<Counts>(r#"{"data":{"\u0031":9}}"#) { Ok(v) => v, _ => return 11 };
+    match counts.data.as_slice()[0] { (1, 9) => 0, _ => 12 }
+}
