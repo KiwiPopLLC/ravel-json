@@ -241,6 +241,35 @@ on drop. Frame storage grows with maximum nesting depth. Allocation
 failure returns `Kind::Capacity`. Existing document
 and fixed-buffer APIs keep their original limits.
 
+## Borrow strings directly from the input
+
+Use `from_str_borrowed`, `from_bytes_borrowed` or
+`RawFragment::decode_borrowed` with `ravel::BorrowDeserialize`.
+
+```rattle
+#![dialect(Rust)]
+use ravel::{BorrowDeserialize, String};
+
+#[derive(BorrowDeserialize)]
+struct Message<'a> {
+    label: &'a str,
+    notes: String,
+}
+```
+
+An unescaped `label` points into the original input. JSON escapes change
+the decoded bytes, so a borrowed string containing an escape returns
+`Schema(TypeMismatch)`. Use an owned `String` for fields such as `notes`
+that may need decoding. To borrow escaped text from decoded storage, use
+`parse_bytes` followed by `root()?.decode_borrowed()` with the document
+kept alive.
+
+This path validates the full input, including ignored fields. It retains
+no tree. Each requested child is scanned again, so repeated deep access
+can be more expensive than parsing a document once. Scratch storage can
+grow for nesting and escaped tokens. See [the borrowing tests](tests/borrow.rt)
+for input identity, escaped keys, duplicate fields and exact error locations.
+
 ## Stream a runtime-sized byte slice
 
 `ByteStream::new(&[u8])` validates the complete input as UTF-8. Mix
@@ -280,7 +309,7 @@ the fragment. See the [one-byte reader tests](tests/buffers.rt).
 
 `from_slice_detailed` adds the innermost available canonical field or sequence index and `ravel::Problem` to common schema failures. Match `Kind::Schema(ravel::Error::AtField(key, problem))` or `AtIndex`. Schema context is separate from byte offsets. The offset for typed errors remains the end of the input. Use `from_slice` to retain the original unannotated errors.
 
-`Error` carries a `Kind` and a zero-based byte `offset` into the input, pointer or output. A truncated token points to EOF. A typed conversion error after parsing points to the end of the input. `Kind::Schema` preserves Ravel’s typed cause. An output capacity error points to the first byte that did not fit. Use `classify()` for the category or `location(input, len)` for one-based lines and byte columns. For typed stream reads a schema error points to the next cursor position.
+`Error` carries a `Kind` and a zero-based byte `offset` into the input, pointer or output. A truncated token points to EOF. A typed conversion error after parsing points to the end of the input. `Kind::Schema` preserves Ravel’s typed cause. An output capacity error points to the first byte that did not fit. Use `classify()` for the category or `location(input, len)` and `location_bytes(input)` for one-based lines and byte columns. For typed stream reads a schema error points to the next cursor position.
 
 ## Build and test
 

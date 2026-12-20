@@ -1,0 +1,214 @@
+#![dialect(Rust)]
+//! On-demand decoding over original bytes. Each view stores only one span
+//! and its immediate length. The ordinary parser validates every span.
+use super::{Reader, model};
+use crate::{Error, Kind, RawFragment};
+use crate::scratch::Scratch;
+use ravel::{Borrowed, BorrowDeserialize, Decimal, Deserialize, Deserializer, ExactNumber, Serialize, Serializer, String, Text};
+use ravel::Error as DataError;
+use ravel::Kind as Shape;
+
+#[derive(Clone, Copy)]
+struct View<'a> { bytes: &'a [u8], count: usize, shape: Shape }
+
+fn data(e: Error) -> DataError {
+    match e.kind {
+        Kind::Schema(cause) => cause,
+        Kind::Capacity => DataError::Capacity,
+        Kind::InvalidUtf8 => DataError::InvalidUtf8(e.offset),
+        _ => DataError::TypeMismatch,
+    }
+}
+
+fn span<'a>(reader: &mut Reader<'a>) -> Result<View<'a>, Error> {
+    reader.space();
+    let start = reader.pos;
+    let shape = match reader.peek() {
+        b'[' => Shape::Array, b'{' => Shape::Object, b'"' => Shape::String,
+        b'n' => Shape::Null, b't' | b'f' => Shape::Bool, _ => Shape::Number,
+    };
+    let mut measure = crate::raw::Validate::new();
+    reader.tree(&mut measure, &mut Scratch::growing(), &mut Scratch::growing())?;
+    let count = match shape { Shape::Object => measure.count / 2, _ => measure.count };
+    Ok(View { bytes: &reader.input[start..reader.pos], count, shape })
+}
+
+pub fn from_bytes_borrowed<'a, T: BorrowDeserialize<'a>>(input: &'a [u8]) -> Result<T, Error> {
+    if let Err(e) = core::str::from_utf8(input) {
+        return Err(Error { offset: e.valid_up_to(), kind: Kind::InvalidUtf8 });
+    }
+    let mut reader = Reader { input, len: input.len(), pos: 0 };
+    let view = span(&mut reader)?;
+    reader.space();
+    if reader.pos != reader.len { return Err(reader.error(Kind::Syntax)); }
+    match view.decode() { Ok(v) => Ok(v), Err(e) => Err(model(e, input.len())) }
+}
+
+pub fn from_str_borrowed<'a, T: BorrowDeserialize<'a>>(input: &'a str) -> Result<T, Error> {
+    from_bytes_borrowed(input.as_bytes())
+}
+
+impl<'a> RawFragment<'a> {
+    pub fn decode_borrowed<T: BorrowDeserialize<'a>>(&self) -> Result<T, Error> {
+        match from_bytes_borrowed(self.as_bytes()) {
+            Ok(v) => Ok(v), Err(e) => Err(Error { offset: self.start + e.offset, kind: e.kind }),
+        }
+    }
+}
+
+impl<'a> View<'a> {
+    fn decode<T: BorrowDeserialize<'a>>(&self) -> Result<T, DataError> {
+        T::borrow_deserialize(self)
+    }
+
+    fn reader(&self) -> Reader<'a> {
+        Reader { input: self.bytes, len: self.bytes.len(), pos: 0 }
+    }
+
+    fn child(&self, pos: &mut usize, separator: u8) -> Result<Self, DataError> {
+        let mut r = self.reader();
+        if *pos >= r.len { return Err(DataError::Index); }
+        if *pos == 0 {
+            r.pos = 1;
+        } else {
+            r.pos = *pos;
+            r.space();
+            if !r.eat(separator) { return Err(DataError::Index); }
+        }
+        r.space();
+        if r.pos >= r.len - 1 { return Err(DataError::Index); }
+        let view = match span(&mut r) { Ok(v) => v, Err(e) => return Err(data(e)) };
+        *pos = r.pos;
+        Ok(view)
+    }
+
+    fn find(&self, key: &[u8]) -> Result<Self, DataError> {
+        match self.shape { Shape::Object => {}, _ => return Err(DataError::TypeMismatch) }
+        let mut pos = 0usize;
+        let mut i = 0usize;
+        let mut found = None;
+        while i < self.count {
+            let (name, value) = self.next_pair(&mut pos)?;
+            if name.count == key.len() {
+                let equal = match name.borrow_str() {
+                    Ok(s) => s.as_bytes() == key,
+                    Err(_) => name.as_string()?.as_bytes() == key,
+                };
+                if equal {
+                    if found.is_some() { return Err(DataError::DuplicateKey); }
+                    found = Some(value);
+                }
+            }
+            i += 1;
+        }
+        match found { Some(v) => Ok(v), None => Err(DataError::MissingKey) }
+    }
+}
+
+impl<'a> Borrowed<'a> for View<'a> {
+    fn get_str(&self, key: &str) -> Result<Self, DataError> { self.find(key.as_bytes()) }
+    fn scalar_str(&self) -> Result<&'a str, DataError> {
+        let bytes = match self.shape {
+            Shape::Number => self.bytes,
+            Shape::String => {
+                // Every JSON escape occupies more source bytes than its
+                // decoded UTF-8 representation. Only unchanged text borrows.
+                if self.count != self.bytes.len() - 2 { return Err(DataError::TypeMismatch); }
+                &self.bytes[1..self.bytes.len() - 1]
+            }
+            _ => return Err(DataError::TypeMismatch),
+        };
+        match core::str::from_utf8(bytes) {
+            Ok(s) => Ok(s), Err(e) => Err(DataError::InvalidUtf8(e.valid_up_to())),
+        }
+    }
+}
+
+impl<'a> Deserializer for View<'a> {
+    fn kind(&self) -> Shape { self.shape }
+    fn len(&self) -> usize { self.count }
+
+    fn replay<S: Serializer>(&self, out: &mut S) -> Result<(), DataError> {
+        let doc = match crate::parse_bytes(self.bytes) { Ok(v) => v, Err(e) => return Err(data(e)) };
+        doc.serialize(out)
+    }
+
+    fn next_item(&self, pos: &mut usize) -> Result<Self, DataError> {
+        match self.shape { Shape::Array => self.child(pos, b','), _ => Err(DataError::TypeMismatch) }
+    }
+    fn next_pair(&self, pos: &mut usize) -> Result<(Self, Self), DataError> {
+        match self.shape { Shape::Object => {}, _ => return Err(DataError::TypeMismatch) }
+        let mut cursor = *pos;
+        let key = self.child(&mut cursor, b',')?;
+        if let Shape::String = key.shape {
+            let value = self.child(&mut cursor, b':')?;
+            *pos = cursor;
+            return Ok((key, value));
+        }
+        Err(DataError::TypeMismatch)
+    }
+    fn get<const N: usize>(&self, key: &[u8; N], len: usize) -> Result<Self, DataError> {
+        if len > N { return Err(DataError::Capacity); }
+        self.find(&key[..len])
+    }
+    fn get_index(&self, index: usize) -> Result<Self, DataError> {
+        if index >= self.count { return Err(DataError::Index); }
+        let mut pos = 0usize;
+        let mut i = 0usize;
+        while i < index { self.next_item(&mut pos)?; i += 1; }
+        self.next_item(&mut pos)
+    }
+    fn get_entry(&self, index: usize) -> Result<(Self, Self), DataError> {
+        if index >= self.count { return Err(DataError::Index); }
+        let mut pos = 0usize;
+        let mut i = 0usize;
+        while i < index { self.next_pair(&mut pos)?; i += 1; }
+        self.next_pair(&mut pos)
+    }
+
+    fn copy_to<const N: usize>(&self, out: &mut [u8; N]) -> Result<usize, DataError> {
+        match self.shape {
+            Shape::String => {
+                let mut r = self.reader();
+                match r.string_into(&mut Scratch::Fixed(out)) { Ok(n) => Ok(n), Err(e) => Err(data(e)) }
+            }
+            Shape::Number => {
+                if self.count > N { return Err(DataError::Capacity); }
+                let mut i = 0usize;
+                while i < self.count { out[i] = self.bytes[i]; i += 1; }
+                Ok(self.count)
+            }
+            _ => Err(DataError::TypeMismatch),
+        }
+    }
+    fn as_str(&self) -> Result<Text, DataError> {
+        match self.shape { Shape::String => {}, _ => return Err(DataError::TypeMismatch) }
+        let mut buf = [0u8; 128];
+        let n = self.copy_to(&mut buf)?;
+        Text::from_bytes(&buf, n)
+    }
+    fn as_string(&self) -> Result<String, DataError> {
+        match self.shape { Shape::String => {}, _ => return Err(DataError::TypeMismatch) }
+        if let Ok(s) = self.borrow_str() { return String::from_str(s); }
+        let mut buf = Scratch::growing();
+        let mut r = self.reader();
+        let n = match r.string_into(&mut buf) { Ok(n) => n, Err(e) => return Err(data(e)) };
+        String::from_utf8(&buf.bytes()[..n])
+    }
+    fn as_bool(&self) -> Result<bool, DataError> {
+        match self.shape { Shape::Bool => Ok(self.bytes[0] == b't'), _ => Err(DataError::TypeMismatch) }
+    }
+    fn as_exact_number(&self) -> Result<ExactNumber, DataError> {
+        match self.shape { Shape::Number => ExactNumber::from_bytes(self.bytes), _ => Err(DataError::TypeMismatch) }
+    }
+    fn as_i64(&self) -> Result<i64, DataError> { Decimal::deserialize(self)?.as_i64() }
+    fn as_u64(&self) -> Result<u64, DataError> { Decimal::deserialize(self)?.as_u64() }
+    fn as_f32(&self) -> Result<f32, DataError> {
+        if self.count > 128 { return self.as_exact_number()?.as_f32(); }
+        Decimal::deserialize(self)?.as_f32()
+    }
+    fn as_f64(&self) -> Result<f64, DataError> {
+        if self.count > 128 { return self.as_exact_number()?.as_f64(); }
+        Decimal::deserialize(self)?.as_f64()
+    }
+}

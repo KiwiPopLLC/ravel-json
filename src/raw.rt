@@ -132,15 +132,33 @@ impl<'a> RawFragment<'a> {
 }
 
 /// The parser checks shape, escapes and numeric grammar before each call.
-pub(crate) struct Validate;
+pub(crate) struct Validate { depth: usize, pub(crate) count: usize }
+
+impl Validate {
+    pub(crate) fn new() -> Self { Validate { depth: 0, count: 0 } }
+    fn item(&mut self, len: usize) -> Result<(), ravel::Error> {
+        if self.depth == 0 { self.count = len; }
+        if self.depth == 1 { self.count += 1; }
+        Ok(())
+    }
+}
+
 impl ravel::Serializer for Validate {
-    fn serialize_unit(&mut self) -> Result<(), ravel::Error> { Ok(()) }
-    fn serialize_bool(&mut self, _: bool) -> Result<(), ravel::Error> { Ok(()) }
-    fn serialize_text(&mut self, _: &str) -> Result<(), ravel::Error> { Ok(()) }
-    fn serialize_number_slice(&mut self, _: &[u8]) -> Result<(), ravel::Error> { Ok(()) }
-    fn serialize_str<const N: usize>(&mut self, _: &[u8; N], _: usize) -> Result<(), ravel::Error> { Ok(()) }
-    fn serialize_number<const N: usize>(&mut self, _: &[u8; N], _: usize) -> Result<(), ravel::Error> { Ok(()) }
-    fn serialize_seq(&mut self) -> Result<(), ravel::Error> { Ok(()) }
-    fn serialize_map(&mut self) -> Result<(), ravel::Error> { Ok(()) }
-    fn end(&mut self) -> Result<(), ravel::Error> { Ok(()) }
+    fn serialize_unit(&mut self) -> Result<(), ravel::Error> { self.item(0) }
+    fn serialize_bool(&mut self, _: bool) -> Result<(), ravel::Error> { self.item(0) }
+    fn serialize_text(&mut self, s: &str) -> Result<(), ravel::Error> { self.item(s.len()) }
+    fn serialize_number_slice(&mut self, s: &[u8]) -> Result<(), ravel::Error> { self.item(s.len()) }
+    fn serialize_str<const N: usize>(&mut self, _: &[u8; N], n: usize) -> Result<(), ravel::Error> { self.item(n) }
+    fn serialize_number<const N: usize>(&mut self, _: &[u8; N], n: usize) -> Result<(), ravel::Error> { self.item(n) }
+    fn serialize_seq(&mut self) -> Result<(), ravel::Error> {
+        self.item(0)?;
+        self.depth += 1;
+        Ok(())
+    }
+    fn serialize_map(&mut self) -> Result<(), ravel::Error> { self.serialize_seq() }
+    fn end(&mut self) -> Result<(), ravel::Error> {
+        if self.depth == 0 { return Err(ravel::Error::Unbalanced); }
+        self.depth -= 1;
+        Ok(())
+    }
 }

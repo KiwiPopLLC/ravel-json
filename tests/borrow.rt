@@ -1,0 +1,51 @@
+#![dialect(Rust)]
+use ravel::{BorrowDeserialize, Growable, String};
+use ravel_json::{ByteStream, Error, Kind, from_bytes_borrowed, from_str_borrowed};
+
+#[derive(BorrowDeserialize)]
+struct Item<'a> { name: &'a str, score: i64 }
+
+#[derive(BorrowDeserialize)]
+#[ravel(rename_all = "camelCase")]
+struct Message<'a> {
+    #[ravel(alias = "from")]
+    user_name: &'a str,
+    pairs: Growable<Item<'a>>,
+    escaped: String,
+    empty: Option<&'a str>,
+    point: (f64, bool),
+}
+
+pub fn run() -> u8 {
+    let input = r#" {"from":"alice","pairs":[{"na\u006de":"猫","score":-2},{"name":"","score":3}],"escaped":"\ud83d\ude00","point":[1.5,true],"ignore":{"a":[{},[]]}} "#;
+    let v = match from_str_borrowed::<Message<'_>>(input) { Ok(v) => v, Err(_) => return 1 };
+    if v.user_name != "alice" || v.pairs.len() != 2 { return 2; }
+    if v.user_name.as_bytes().as_ptr() != input.as_bytes()[10..].as_ptr() { return 3; }
+    if v.pairs.as_slice()[0].name != "猫" || v.pairs.as_slice()[0].score != -2 { return 4; }
+    if v.pairs.as_slice()[1].name != "" || v.point.0 != 1.5 || !v.point.1 { return 5; }
+    if let Some(_) = v.empty { return 6; }
+    match v.escaped.as_str() { Ok(s) => if s != "😀" { return 7; }, _ => return 8 }
+    match from_bytes_borrowed::<&str>(br#""a\nb""#) {
+        Err(Error { kind: Kind::Schema(ravel::Error::TypeMismatch), .. }) => {}, _ => return 9,
+    }
+    let mut stream = match ByteStream::new(br#""a" "b""#) { Ok(v) => v, _ => return 10 };
+    let first = match stream.next_raw() { Ok(Some(v)) => v, _ => return 11 };
+    let a = match first.decode_borrowed::<&str>() { Ok(v) => v, _ => return 12 };
+    if let Ok(Some(_)) = stream.next_raw() {} else { return 13; }
+    if a != "a" { return 14; }
+    match from_str_borrowed::<Item<'_>>(r#"{"name":"a","name":"b","score":1}"#) {
+        Err(Error { kind: Kind::Schema(ravel::Error::DuplicateKey), .. }) => {}, _ => return 15,
+    }
+    if let Ok(_) = from_str_borrowed::<Item<'_>>(r#"{"name":"a","score":1,"ignore":[1,]}"#) { return 16; }
+    if let Ok(_) = from_str_borrowed::<&str>(r#""hello" true"#) { return 17; }
+    let invalid = b"[1,\n  ]";
+    let err = match from_bytes_borrowed::<[u8; 2]>(invalid) { Err(e) => e, Ok(_) => return 20 };
+    match err.location_bytes(invalid) {
+        Ok(loc) => if loc.line != 2 || loc.column != 3 { return 21; }, _ => return 22,
+    }
+    let mut long = [b'x'; 8194];
+    long[0] = b'"';
+    long[8193] = b'"';
+    match from_bytes_borrowed::<&str>(&long) { Ok(v) => if v.len() != 8192 { return 18; }, _ => return 19 }
+    0
+}
