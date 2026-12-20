@@ -1,6 +1,6 @@
 # Ravel JSON
 
-> **Beta API · v0.1.0-preview.1** · [Install the libraries](https://github.com/KiwiPopLLC/raxum/tree/v0.1.0-preview.1/docs) · [Verification](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md)
+> **Beta API · v0.1.0-preview.1** · [Install the libraries](https://github.com/KiwiPopLLC/raxum/tree/main/docs) · [Verification](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [Apache-2.0](LICENSE)
 
 A JSON adapter for [Ravel](https://github.com/KiwiPopLLC/ravel) in [Rattle](https://github.com/anthropics/rattle). Parse into a borrowed [Value](https://docs.rs/serde_json/latest/serde_json/value/enum.Value.html)-style view, deserialize typed data or write directly into caller storage. The bounded APIs require no runtime, allocator or network dependency.
 
@@ -345,3 +345,7 @@ The whole Ravel JSON library passes the theorem and typing steps with
 includes the dynamic reader, which uses Ravel's growable storage. Ravel's
 allocator, raw pointers and slice construction still have open proof
 obligations. These checks do not cover the application or Linux verdict.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
