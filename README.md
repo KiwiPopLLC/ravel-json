@@ -1,5 +1,7 @@
 # Ravel JSON
 
+> **Beta API · v0.1.0-preview.1** · [Install the libraries](https://github.com/KiwiPopLLC/raxum/tree/v0.1.0-preview.1/docs) · [Verification](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md)
+
 A JSON adapter for [Ravel](https://github.com/KiwiPopLLC/ravel) in [Rattle](https://github.com/anthropics/rattle). Parse into a borrowed [Value](https://docs.rs/serde_json/latest/serde_json/value/enum.Value.html)-style view, deserialize typed data or write directly into caller storage. The bounded APIs require no runtime, allocator or network dependency.
 
 For generic field and element helpers, import `ravel::DeserializerExt` or `ravel::SerializerExt`. The typed writer helpers require droppable inputs.
