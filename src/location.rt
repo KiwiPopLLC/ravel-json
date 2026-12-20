@@ -19,7 +19,11 @@ impl Error {
     /// One-based line and byte column at the original offset, including EOF.
     pub fn location<const N: usize>(&self, input: &[u8; N], len: usize) -> Result<Location, Error> {
         if len > N { return Err(Error { offset: N, kind: Kind::Capacity }); }
-        if self.offset > len { return Err(Error { offset: len, kind: Kind::Capacity }); }
+        self.location_bytes(&input[..len])
+    }
+
+    pub fn location_bytes(&self, input: &[u8]) -> Result<Location, Error> {
+        if self.offset > input.len() { return Err(Error { offset: input.len(), kind: Kind::Capacity }); }
         let mut line = 1usize;
         let mut column = 1usize;
         let mut i = 0usize;

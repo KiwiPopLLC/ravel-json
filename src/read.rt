@@ -650,7 +650,7 @@ impl<'a> ByteStream<'a> {
     }
 
     pub fn next_raw(&mut self) -> Result<Option<crate::RawFragment<'a>>, Error> {
-        self.consume(&mut crate::raw::Validate)
+        self.consume(&mut crate::raw::Validate::new())
     }
 
     pub fn next_dynamic(&mut self) -> Result<Option<ravel::DynamicDocument>, Error> {
@@ -671,3 +671,6 @@ pub fn from_bytes_detailed<T: Deserialize>(input: &[u8]) -> Result<T, Error> {
     let doc = parse_bytes(input)?;
     match doc.decode_detailed() { Ok(v) => Ok(v), Err(e) => Err(model(e, input.len())) }
 }
+
+mod borrow;
+pub use borrow::{from_bytes_borrowed, from_str_borrowed};

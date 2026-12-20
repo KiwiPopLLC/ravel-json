@@ -63,7 +63,7 @@ mod grow;
 pub use grow::JsonBytes;
 pub use write::{to_bytes, to_bytes_pretty, to_bytes_indented, to_sink, to_sink_pretty};
 
-pub use read::{ByteStream, from_bytes_detailed, parse_dynamic, parse_bytes, from_slice_dynamic, from_bytes, from_str_dynamic};
+pub use read::{ByteStream, from_bytes_borrowed, from_str_borrowed, from_bytes_detailed, parse_dynamic, parse_bytes, from_slice_dynamic, from_bytes, from_str_dynamic};
 pub use ravel::{DynamicDocument, DynamicValue};
 mod sort;
 pub use sort::sort_all_objects;
