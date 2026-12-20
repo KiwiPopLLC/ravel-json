@@ -1,0 +1,84 @@
+//! Explicit field adapter for ordered key/value pairs on a JSON object.
+//! The general serializer still requires string object keys.
+use ravel::{Deserialize, Deserializer, Document, Error, Growable, Kind, Serialize, Serializer};
+
+/// String-like keys, including unit enums, can use the defaults.
+/// Number and boolean keys have canonical text representations.
+pub trait ObjectKey: Serialize + Deserialize {
+    fn write_key<S: Serializer>(&self, out: &mut S) -> Result<(), Error> { self.serialize(out) }
+    fn read_key<D: Deserializer>(key: &D) -> Result<Self, Error> { Self::deserialize(key) }
+}
+
+impl ObjectKey for char {}
+impl ObjectKey for ravel::String {}
+impl ObjectKey for ravel::Text {}
+
+impl ObjectKey for bool {
+    fn write_key<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
+        if *self { out.serialize_text("true") } else { out.serialize_text("false") }
+    }
+    fn read_key<D: Deserializer>(key: &D) -> Result<Self, Error> {
+        let text = key.as_str()?;
+        if text.same(&ravel::Text::from_bytes(b"true", 4)?) { return Ok(true); }
+        if text.same(&ravel::Text::from_bytes(b"false", 5)?) { return Ok(false); }
+        Err(Error::TypeMismatch)
+    }
+}
+
+fn write_number<K: Serialize, S: Serializer>(key: &K, out: &mut S) -> Result<(), Error> {
+    let mut scalar = Document::<1, 128>::new();
+    ravel::to_value(key, &mut scalar)?;
+    let value = scalar.root()?;
+    if !value.is_number() { return Err(Error::TypeMismatch); }
+    out.serialize_text(value.scalar_str()?)
+}
+
+fn read_number<K: Deserialize, D: Deserializer>(key: &D) -> Result<K, Error> {
+    let text = key.as_str()?;
+    let mut scalar = Document::<1, 128>::new();
+    scalar.serialize_number(text.bytes(), text.len())?;
+    ravel::from_value(&scalar)
+}
+
+macro_rules! numbers {
+    ($($ty:ty),+) => {
+        $(impl ObjectKey for $ty {
+            fn write_key<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
+                write_number(self, out)
+            }
+            fn read_key<D: Deserializer>(key: &D) -> Result<Self, Error> {
+                read_number(key)
+            }
+        })+
+    };
+}
+numbers!(u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize, f32, f64);
+
+pub fn serialize<K: ObjectKey, V: Serialize + Drop, S: Serializer>(
+    pairs: &Growable<(K, V)>, out: &mut S,
+) -> Result<(), Error> {
+    out.serialize_map()?;
+    let mut i = 0usize;
+    while i < pairs.len() {
+        let pair = pairs.get(i)?;
+        pair.0.write_key(out)?;
+        pair.1.serialize(out)?;
+        i += 1;
+    }
+    out.end()
+}
+
+pub fn deserialize<K: ObjectKey, V: Deserialize, D: Deserializer>(
+    input: &D,
+) -> Result<Growable<(K, V)>, Error> {
+    match input.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
+    let mut pairs = Growable::new();
+    let mut pos = 0usize;
+    while pairs.len() < input.len() {
+        let (name, value) = input.next_pair(&mut pos)?;
+        let key = K::read_key(&name)?;
+        let item = V::deserialize(&value)?;
+        pairs.push((key, item))?;
+    }
+    Ok(pairs)
+}
