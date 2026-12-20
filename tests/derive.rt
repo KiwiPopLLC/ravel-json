@@ -21,6 +21,10 @@ ravel::record! {
 }
 
 pub fn test() -> u8 {
+    let flat = flatten_maps();
+    if flat != 0 { return flat; }
+    let code = check_adapter();
+    if code != 0 { return code; }
     let mut doc = Document::<64, 256>::new();
     let mut input = [0u8; 256];
     let mut output = [0u8; 256];
@@ -42,5 +46,65 @@ pub fn test() -> u8 {
     let k = super::load(b"{\"item\":{\"id\":1,\"state\":\"Active\"}}", &mut input);
     let missing: Result<Client, Error> = from_slice(&input, k, &mut doc);
     match missing { Err(Error { kind: Kind::Schema(ravel::Error::MissingKey), .. }) => {}, _ => return 112 }
+    0
+}
+
+use ravel_json::embedded;
+
+#[derive(Serialize, Deserialize)]
+struct Envelope {
+    #[ravel(alias = "body", with = embedded, rename = "data")]
+    payload: Item,
+}
+
+fn check_adapter() -> u8 {
+    let input = b"{\"body\":\"{\\\"id\\\":42,\\\"state\\\":\\\"Paused\\\"}\"}";
+    let mut doc = Document::<24, 128>::new();
+    let e: Envelope = match from_slice(input, input.len(), &mut doc) { Ok(v) => v, _ => return 151 };
+    if e.payload.id != 42 { return 152; }
+    let bytes = match ravel_json::to_bytes(&e) { Ok(b) => b, _ => return 153 };
+    match bytes.as_str() {
+        Ok("{\"data\":\"{\\\"id\\\":42,\\\"state\\\":\\\"Paused\\\"}\"}") => {}, _ => return 154,
+    }
+    let bad = b"{\"data\":\"{}{}\"}";
+    let result: Result<Envelope, Error> =
+        ravel_json::from_slice_detailed(bad, bad.len(), &mut doc);
+    match result {
+        Err(Error { kind: Kind::Schema(ravel::Error::AtField(k, ravel::Problem::TypeMismatch)), .. }) =>
+            if k.len() != 4 { return 155; },
+        _ => return 156,
+    }
+    if let Ok(_) = ravel_json::from_str_dynamic::<Envelope>("{\"data\":42}") { return 157; }
+    if let Ok(_) = ravel_json::from_str_dynamic::<Envelope>("{\"body\":\"{}\",\"data\":\"{}\"}") { return 158; }
+    0
+}
+
+#[derive(Serialize, Deserialize)]
+struct Extensions {
+    #[ravel(rename = "ok", alias = "active")]
+    enabled: bool,
+    #[ravel(flatten)]
+    extras: ravel::DynamicMap<i32>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Fixed {
+    #[ravel(flatten)]
+    extras: ravel::Map<i32, 1>,
+    ok: bool,
+}
+
+fn flatten_maps() -> u8 {
+    let parsed = ravel_json::from_str_dynamic::<Extensions>("{\"active\":true,\"count\":12}");
+    let value = match parsed { Ok(v) => v, _ => return 160 };
+    if !value.enabled || value.extras.len() != 1 || value.extras.contains_key("active") { return 161; }
+    let raw = match ravel_json::to_bytes(&value) { Ok(r) => r, _ => return 162 };
+    match raw.as_str() { Ok("{\"ok\":true,\"count\":12}") => {}, _ => return 163 }
+    let bounded: Fixed = match ravel_json::from_bytes(raw.as_bytes()) { Ok(v) => v, _ => return 164 };
+    if bounded.extras.len() != 1 || !bounded.ok { return 165; }
+    let encoded = match ravel_json::to_bytes(&bounded) { Ok(r) => r, _ => return 166 };
+    match encoded.as_str() { Ok("{\"count\":12,\"ok\":true}") => {}, _ => return 167 }
+    if let Ok(_) = ravel_json::from_str_dynamic::<Fixed>("{\"ok\":true,\"x\":1,\"y\":2}") { return 168; }
+    if let Ok(_) = ravel_json::from_str_dynamic::<Extensions>("{\"ok\":true,\"x\":1,\"x\":2}") { return 169; }
     0
 }

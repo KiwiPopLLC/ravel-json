@@ -6,7 +6,7 @@ For generic field and element helpers, import `ravel::DeserializerExt` or `ravel
 
 ## Dynamically allocated trees
 
-Use [Ravel PR 13](https://github.com/KiwiPopLLC/ravel/pull/13) or its merged revision. `parse_dynamic(input, len)` returns an owned `DynamicDocument`
+Use the matching Ravel checkout with field adapters and flattened maps. `parse_dynamic(input, len)` returns an owned `DynamicDocument`
 with growing node and scalar storage. Temporary storage grows with the
 deepest container and the longest decoded string. Number tokens come
 directly from the input. No input or scratch borrow survives parsing.
@@ -122,6 +122,14 @@ These APIs require the matching Ravel revision with `OwnedValue` and forward tra
 Use `OwnedValue<E, B>` in a derived struct to retain arbitrary JSON after reusing the parser document. Each field owns its own bounded document. `#[ravel(default)]` initializes it to null. Select a subtree with `lookup`, `pointer` or `get_index` and call `decode()` on the borrowed view to convert just that subtree. For strict inputs call `validate_unique()` on the root before decoding to reject duplicate keys anywhere, including ignored branches. Ordinary dynamic views preserve duplicates.
 
 
+Import `ravel_json::embedded` and use `#[ravel(with = embedded)]` when
+a field contains JSON encoded as a string. The adapter serializes the
+field into compact JSON text and parses exactly one document on read.
+It allocates temporary storage. Invalid inner syntax becomes a field
+type mismatch. Use the ordinary parser directly if you need byte offsets
+inside the string. The [adapter tests](tests/derive.rt) also show how
+to collect extra fields into a flattened map.
+
 `from_slice(input, len, &mut doc)` and its alias `from_str` decode any `ravel::Deserialize` type. The typed result owns its data. `from_value` and `to_value` convert between a document and a typed value. The [compiled examples](tests/general.rt) include nested tuples, optional fields and tagged results. The [derived client example](tests/derive.rt) combines `#[derive(Serialize, Deserialize)]` with `ravel::record!` for field renaming, missing defaults and skipped local state.
 
 Call `to_writer(&value, output)` or `to_writer_pretty` on any `ravel::Serialize` type, including a borrowed subtree. The aliases `to_string` and `to_string_pretty` use the same borrowed UTF-8 output arrays. Read only the first `n` bytes on `Ok(n)`. Discard partial output on error. Pretty output uses two spaces per level. `Serializer::new` and `Serializer::pretty` support direct event writes. Call `finish()` after writing one balanced value. A serializer uses one frame slot per output byte of capacity.
@@ -191,6 +199,14 @@ failure returns `Kind::Capacity`. Existing document
 and fixed-buffer APIs keep their original limits.
 
 ## Preserve raw JSON
+
+`OwnedRawValue::from_bytes` and `from_str` validate one document and own
+the original spelling without surrounding whitespace. Use `from_value`
+to serialize a typed value. `ReaderStream::next_raw()` returns an owned
+fragment that survives later reads. Inspect it with `get()`, convert it
+with `decode::<T>()`, or insert it unchanged with `Serializer::raw_owned`.
+The reader temporarily holds the frame and a dynamic tree while validating
+the fragment. See the [one-byte reader tests](tests/buffers.rt).
 
 `from_raw` validates a complete input with a scratch document and returns a `RawValue` borrowing the original bytes. `to_raw_value` borrows a newly serialized output buffer. Use `get()` to borrow the original UTF-8 text, or `copy_to` or `Serializer::raw_value` to preserve internal whitespace and escape spelling while excluding surrounding whitespace. [The stream tests](tests/streams.rt) read a raw fragment, reuse the scratch document for typed values and embed the original fragment in an array.
 
