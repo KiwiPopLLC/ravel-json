@@ -57,3 +57,37 @@ pub fn to_raw_value<'a, T: ravel::Serialize, const M: usize>(
         Err(e) => Err(e),
     }
 }
+
+/// A validated, owned fragment. The private buffer cannot be modified after
+/// validation. Only outer whitespace is removed when parsing a byte slice.
+pub struct OwnedRawValue { bytes: crate::JsonBytes }
+
+impl OwnedRawValue {
+    pub fn from_bytes(input: &[u8]) -> Result<Self, Error> {
+        if let Err(e) = crate::parse_bytes(input) { return Err(e); }
+        let mut start = 0usize;
+        let mut end = input.len();
+        while start < end && whitespace(input[start]) { start += 1; }
+        while end > start && whitespace(input[end - 1]) { end -= 1; }
+        let mut bytes = crate::JsonBytes::new();
+        while start < end {
+            if !bytes.push(input[start]) { return Err(Error { offset: start, kind: Kind::Capacity }); }
+            start += 1;
+        }
+        Ok(OwnedRawValue { bytes })
+    }
+
+    pub fn from_str(input: &str) -> Result<Self, Error> { Self::from_bytes(input.as_bytes()) }
+
+    pub fn from_value<T: ravel::Serialize>(value: &T) -> Result<Self, Error> {
+        match crate::to_bytes(value) { Ok(bytes) => Ok(OwnedRawValue { bytes }), Err(e) => Err(e) }
+    }
+
+    pub fn get(&self) -> Result<&str, Error> { self.bytes.as_str() }
+    pub fn len(&self) -> usize { self.bytes.len() }
+    pub fn as_bytes(&self) -> &[u8] { self.bytes.as_bytes() }
+    pub fn into_bytes(self) -> crate::JsonBytes { self.bytes }
+    pub fn decode<T: ravel::Deserialize>(&self) -> Result<T, Error> {
+        crate::from_bytes(self.as_bytes())
+    }
+}

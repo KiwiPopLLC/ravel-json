@@ -1,4 +1,5 @@
 //! JSON values, typed decoding, streaming and serialization in caller storage.
+pub mod embedded;
 mod scratch;
 mod read;
 pub use read::{parse, decode, parse_value, from_slice, from_slice_detailed, StreamDeserializer};
@@ -50,7 +51,7 @@ mod edit;
 pub use edit::{Batch, DynamicBatch, replace, add, remove};
 
 mod raw;
-pub use raw::{RawValue, from_raw, to_raw_value};
+pub use raw::{RawValue, OwnedRawValue, from_raw, to_raw_value};
 
 mod location;
 pub use location::{Category, Location};

@@ -183,6 +183,17 @@ impl<R: Read + Drop> ReaderStream<R> {
         }
     }
 
+    /// Validate one frame and preserve its spelling beyond the next read.
+    pub fn next_raw(&mut self) -> Result<Option<crate::OwnedRawValue>, Error> {
+        let mut bytes = Scratch::growing();
+        let (start, _) = match self.frame(&mut bytes) {
+            Ok(Some(pair)) => pair, Ok(None) => return Ok(None), Err(e) => return Err(e),
+        };
+        match crate::OwnedRawValue::from_bytes(bytes.bytes()) {
+            Ok(raw) => Ok(Some(raw)), Err(e) => Err(self.failure(start, e)),
+        }
+    }
+
     pub fn next_dynamic(&mut self) -> Result<Option<crate::DynamicDocument>, Error> {
         let mut bytes = Scratch::growing();
         let (start, _) = match self.frame(&mut bytes) {

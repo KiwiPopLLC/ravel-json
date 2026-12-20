@@ -1,0 +1,23 @@
+//! Field adapter for one complete JSON document inside a string.
+//! Import this module and annotate a field with #[ravel(with = embedded)].
+use ravel::{Deserialize, Deserializer, Error, Serialize, Serializer};
+
+fn schema(e: crate::Error) -> Error {
+    match e.kind {
+        crate::Kind::Schema(inner) => inner,
+        crate::Kind::Capacity => Error::Capacity,
+        crate::Kind::InvalidUtf8 => Error::InvalidUtf8(e.offset),
+        crate::Kind::Number => Error::Number,
+        _ => Error::TypeMismatch,
+    }
+}
+
+pub fn serialize<T: Serialize + Drop, S: Serializer>(value: &T, out: &mut S) -> Result<(), Error> {
+    let encoded = match crate::to_bytes(value) { Ok(b) => b, Err(e) => return Err(schema(e)) };
+    match encoded.as_str() { Ok(s) => out.serialize_text(s), Err(e) => Err(schema(e)) }
+}
+
+pub fn deserialize<T: Deserialize, D: Deserializer>(input: &D) -> Result<T, Error> {
+    let text = match input.as_string() { Ok(t) => t, Err(e) => return Err(e) };
+    match crate::from_bytes(text.as_bytes()) { Ok(v) => Ok(v), Err(e) => Err(schema(e)) }
+}
