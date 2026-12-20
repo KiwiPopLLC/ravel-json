@@ -1,0 +1,35 @@
+#![dialect(Rust)]
+use ravel::{DynamicMap, DynamicDocument, Deserializer, String};
+use ravel_json::{json_dynamic, json, to_bytes, from_bytes, from_str_dynamic};
+
+pub fn run() -> u8 {
+    let key = match String::from_utf8(&[b'x'; 700]) { Ok(v) => v, _ => return 171 };
+    let value = match String::from_utf8(&[b'y'; 8192]) { Ok(v) => v, _ => return 172 };
+    let n = 5i32;
+    let nan = f64::from_bits(9221120237041090561);
+    let doc = match json_dynamic!({
+        "items": [null, true, n + 1, nan, {"name": "a\nb"}],
+        "map": {(key): value, "empty": ""},
+    }) { Ok(d) => d, _ => return 173 };
+    let root = match doc.root() { Ok(v) => v, _ => return 174 };
+    let items = match root.get(b"items", 5) { Ok(v) => v, _ => return 175 };
+    let arr = match to_bytes(&items) { Ok(v) => v, _ => return 176 };
+    match arr.as_str() { Ok("[null,true,6,null,{\"name\":\"a\\u000ab\"}]") => {}, _ => return 177 }
+    let obj = match root.get(b"map", 3) { Ok(v) => v, _ => return 178 };
+    let map: DynamicMap<String> = match obj.decode() { Ok(m) => m, _ => return 179 };
+    let bytes = match to_bytes(&map) { Ok(v) => v, _ => return 180 };
+    let mut copy: DynamicMap<String> = match from_bytes(bytes.as_bytes()) { Ok(v) => v, _ => return 181 };
+    let text = match key.as_str() { Ok(v) => v, _ => return 182 };
+    match copy.remove(text) { Ok(v) => if v.len() != 8192 { return 183; }, _ => return 184 }
+    if !copy.contains_key("empty") || copy.len() != 1 { return 185; }
+    if let Ok(_) = from_str_dynamic::<DynamicMap<i32>>("{\"x\":1,\"x\":2}") { return 186; }
+    let mut bad = false;
+    let fail: Result<DynamicDocument, ravel_json::Error> = json_dynamic!({(n): ({ bad = true; 1 })});
+    if let Ok(_) = fail { return 187; }
+    if bad { return 188; }
+    let mut fixed = ravel::Document::<4, 8>::new();
+    match json!(&mut fixed, nan) { Ok(v) => if !v.is_null() { return 189; }, _ => return 190 }
+    let long = match json_dynamic!("123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890") { Ok(d) => d, _ => return 191 };
+    match long.root() { Ok(v) => if v.len() != 300 { return 192; }, _ => return 193 }
+    0
+}

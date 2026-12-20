@@ -1,3 +1,4 @@
+#![dialect(Rust)]
 use crate::{Document, Value, Error, Kind};
 use ravel::{Serializer, Serialize, Optional};
 
@@ -45,8 +46,26 @@ impl<'a, const E: usize, const B: usize> Builder<'a, E, B> {
 
     pub fn value<T: Serialize>(&mut self, item: &T) {
         if self.ready() {
-            let r = item.serialize(self.output);
+            let r = item.serialize(&mut crate::value::Tree { doc: self.output });
             self.step(r);
+        }
+    }
+
+    pub fn literal(&mut self, token: &str) {
+        self.copy_token(token);
+        self.commit();
+    }
+
+    pub fn literal_key(&mut self, key: &str) {
+        self.copy_token(key);
+        self.key();
+    }
+
+    fn copy_token(&mut self, text: &str) {
+        let mut i = 0usize;
+        while i < text.len() && self.ready() {
+            self.byte(text.as_bytes()[i]);
+            i += 1;
         }
     }
 
@@ -141,8 +160,7 @@ macro_rules! json {
         if $b.ready() { $b.value(&$key); }
     }};
     (@key $b:ident, $key:literal) => {{
-        $crate::json!(@copy $b, $key);
-        $b.key();
+        if $b.ready() { $b.literal_key($key); }
     }};
     (@members $b:ident, $(,)?) => { () };
     (@members $b:ident, $key:tt : $item:tt, $($tail:tt)*) => {{
@@ -173,17 +191,85 @@ macro_rules! json {
     (@value $b:ident, $item:literal) => { $crate::json!(@literal $b, $item) };
     (@value $b:ident, $item:ident) => { $b.value(&$item) };
     (@literal $b:ident, $token:tt) => {{
-        $crate::json!(@copy $b, $crate::literal_token!($token));
-        $b.commit();
+        if $b.ready() { $b.literal($crate::literal_token!($token)); }
     }};
-    (@copy $b:ident, $key:expr) => {{
-        if $b.ready() {
-            let text = $key;
-            let mut i = 0usize;
-            while i < text.len() && $b.ready() {
-                $b.byte(text.as_bytes()[i]);
-                i += 1;
+}
+
+/// The dynamic form shares the bounded macro's grammar and evaluation order.
+/// It owns the tree and only publishes it after the last container closes.
+pub struct DynamicBuilder {
+    output: crate::DynamicDocument,
+    error: Optional<Error>,
+}
+
+impl DynamicBuilder {
+    pub fn new() -> Self {
+        DynamicBuilder { output: crate::DynamicDocument::new(), error: Optional::None }
+    }
+
+    pub fn ready(&self) -> bool {
+        match &self.error { Optional::None => true, _ => false }
+    }
+
+    fn step(&mut self, result: Result<(), ravel::Error>) {
+        if let Err(e) = result {
+            self.error = Optional::Some(crate::read::model(e, 0));
+        }
+    }
+
+    pub fn open(&mut self, map: bool) {
+        if self.ready() {
+            let r = if map { self.output.serialize_map() } else { self.output.serialize_seq() };
+            self.step(r);
+        }
+    }
+
+    pub fn close(&mut self) {
+        if self.ready() {
+            let r = self.output.end();
+            self.step(r);
+        }
+    }
+
+    pub fn value<T: Serialize>(&mut self, item: &T) {
+        if self.ready() {
+            let r = item.serialize(&mut crate::value::Tree { doc: &mut self.output });
+            self.step(r);
+        }
+    }
+
+    pub fn literal_key(&mut self, key: &str) {
+        if self.ready() {
+            let r = self.output.serialize_text(key);
+            self.step(r);
+        }
+    }
+
+    pub fn literal(&mut self, token: &str) {
+        if self.ready() {
+            if let Err(e) = crate::read::dynamic_token(token.as_bytes(), &mut self.output) {
+                self.error = Optional::Some(e);
             }
         }
+    }
+
+    pub fn finish(self) -> Result<crate::DynamicDocument, Error> {
+        if let Optional::Some(e) = self.error { return Err(e); }
+        if let Err(e) = self.output.root() { return Err(crate::read::model(e, 0)); }
+        Ok(self.output)
+    }
+}
+
+#[macro_export]
+macro_rules! json_dynamic {
+    ($root:tt $(,)?) => {{
+        let mut builder = $crate::DynamicBuilder::new();
+        $crate::json!(@value builder, $root);
+        builder.finish()
+    }};
+    ($root:expr $(,)?) => {{
+        let mut builder = $crate::DynamicBuilder::new();
+        builder.value(&($root));
+        builder.finish()
     }};
 }

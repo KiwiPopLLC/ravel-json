@@ -1,4 +1,5 @@
 #![dialect(Rust)]
+mod maps;
 mod dynamic;
 mod parity;
 mod numbers;
@@ -82,6 +83,8 @@ fn round_trip() -> u8 {
 }
 
 fn main() -> u8 {
+    let map_code = maps::run();
+    if map_code != 0 { return map_code; }
     let tree = dynamic::run();
     if tree != 0 { return tree; }
     let parity_code = parity::run();

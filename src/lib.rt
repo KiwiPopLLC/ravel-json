@@ -44,7 +44,7 @@ mod pointer;
 pub use pointer::{pointer, pointer_dynamic};
 
 mod literal;
-pub use literal::Builder;
+pub use literal::{Builder, DynamicBuilder};
 
 mod edit;
 pub use edit::{Batch, DynamicBatch, replace, add, remove};
