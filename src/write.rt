@@ -278,7 +278,7 @@ impl<'a, const M: usize> Serializer<'a, M> {
         self.check()
     }
 
-    fn raw<const N: usize>(&mut self, token: &[u8; N], len: usize) -> Result<(), ravel::Error> {
+    fn raw(&mut self, token: &[u8], len: usize) -> Result<(), ravel::Error> {
         if let Err(e) = self.prefix(false) { return Err(e); }
         let mut i = 0usize;
         while i < len && !self.out.full {
@@ -348,7 +348,13 @@ impl<'a, const M: usize> ravel::Serializer for Serializer<'a, M> {
     }
 
     fn serialize_number<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), ravel::Error> {
-        match ravel::number_end(bytes, 0, len) {
+        if len > N { return Err(ravel::Error::Number); }
+        self.serialize_number_slice(&bytes[..len])
+    }
+
+    fn serialize_number_slice(&mut self, bytes: &[u8]) -> Result<(), ravel::Error> {
+        let len = bytes.len();
+        match ravel::scan_number(bytes, 0, len) {
             Ok(n) => if n != len { return Err(ravel::Error::Number); },
             Err(_) => return Err(ravel::Error::Number),
         }

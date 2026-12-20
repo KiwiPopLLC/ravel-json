@@ -68,6 +68,12 @@ fn lookup() -> u8 {
 }
 
 fn edits() -> u8 {
+    let digits = [b'7'; 4097];
+    let number = match ravel_json::parse_bytes(&digits[..]) { Ok(v) => v, _ => return 166 };
+    let encoded = match to_bytes(&number) { Ok(v) => v, _ => return 167 };
+    if encoded.as_bytes() != &digits[..] { return 168; }
+    match ravel_json::parse_bytes(&[b'"', 255, b'"']) { Err(e) => if e.offset != 1 { return 169; }, _ => return 170 }
+    match ravel_json::from_bytes::<bool>(b" ") { Err(e) => if !e.is_eof() { return 171; }, _ => return 172 }
     let mut nested = [b'['; 1025];
     nested[512] = b'0';
     let mut i = 513usize;

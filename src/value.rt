@@ -34,6 +34,9 @@ impl<'a, S: Serializer> Serializer for Tree<'a, S> {
     fn serialize_str<const N: usize>(&mut self, bytes: &[u8; N], n: usize) -> Result<(), Error> {
         self.doc.serialize_str(bytes, n)
     }
+    fn serialize_number_slice(&mut self, token: &[u8]) -> Result<(), Error> {
+        self.doc.serialize_number_slice(token)
+    }
     fn serialize_number<const N: usize>(&mut self, bytes: &[u8; N], n: usize) -> Result<(), Error> {
         self.doc.serialize_number(bytes, n)
     }

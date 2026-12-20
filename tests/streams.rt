@@ -9,6 +9,7 @@ pub fn test() -> u8 {
     let mut stream = match StreamDeserializer::new(&input, n) { Ok(s) => s, Err(_) => return 137 };
     let raw = match stream.next_raw(&mut scratch) { Ok(Optional::Some(v)) => v, _ => return 138 };
     if raw.byte_offset() != 2 || raw.len() != 18 { return 139; }
+    match raw.get() { Ok("{ \"x\" : \"\\u0041\" }") => {}, _ => return 147 }
 
     let flag: Result<Optional<bool>, Error> = stream.next_as(&mut scratch);
     match flag { Ok(Optional::Some(false)) => {}, _ => return 140 }

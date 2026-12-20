@@ -1,5 +1,6 @@
 //! Bounded I/O with explicit ownership and no dependency on a specific runtime.
 use crate::{Document, Error, Kind};
+use crate::scratch::Scratch;
 use ravel::{Deserialize, Serialize};
 
 pub trait Read {
@@ -103,11 +104,8 @@ impl<R: Read + Drop> ReaderStream<R> {
 
     pub fn byte_offset(&self) -> usize { self.offset }
 
-    pub fn next<const N: usize, const E: usize, const B: usize>(
-        &mut self, bytes: &mut [u8; N], out: &mut Document<E, B>,
-    ) -> Result<bool, Error> {
-        out.clear();
-        if self.stopped { return Ok(false); }
+    fn frame(&mut self, bytes: &mut Scratch<'_, u8>) -> Result<Option<(usize, usize)>, Error> {
+        if self.stopped { return Ok(None); }
         self.stopped = true;
         let mut start = self.offset;
         let mut len = 0usize;
@@ -123,7 +121,7 @@ impl<R: Read + Drop> ReaderStream<R> {
                 };
                 if n > 256 { return Err(Error { offset: self.offset, kind: Kind::Io(-22) }); }
                 if n == 0 {
-                    if len == 0 { return Ok(false); }
+                    if len == 0 { return Ok(None); }
                     break;
                 }
                 self.pos = 0;
@@ -156,19 +154,53 @@ impl<R: Read + Drop> ReaderStream<R> {
                 self.stopped = false;
                 break;
             }
-            if len >= N { return Err(Error { offset: self.offset - 1, kind: Kind::Capacity }); }
-            bytes[len] = b;
+            if len == 18446744073709551615usize {
+                return Err(Error { offset: self.offset - 1, kind: Kind::Capacity });
+            }
+            if let Err(e) = bytes.put(len, b, self.offset - 1) { return Err(e); }
             len += 1;
         }
+        Ok(Some((start, len)))
+    }
+
+    fn failure(&mut self, start: usize, err: Error) -> Error {
+        self.stopped = true;
+        if err.offset > 18446744073709551615usize - start {
+            return Error { offset: self.offset, kind: Kind::Capacity };
+        }
+        Error { offset: start + err.offset, kind: err.kind }
+    }
+
+    pub fn next<const N: usize, const E: usize, const B: usize>(
+        &mut self, bytes: &mut [u8; N], out: &mut Document<E, B>,
+    ) -> Result<bool, Error> {
+        out.clear();
+        let (start, len) = match self.frame(&mut Scratch::Fixed(bytes)) {
+            Ok(Some(pair)) => pair, Ok(None) => return Ok(false), Err(e) => return Err(e),
+        };
         match crate::parse_value(bytes, len, out) {
-            Ok(()) => Ok(true),
-            Err(e) => {
-                self.stopped = true;
-                if e.offset > 18446744073709551615usize - start {
-                    return Err(Error { offset: self.offset, kind: Kind::Capacity });
-                }
-                Err(Error { offset: start + e.offset, kind: e.kind })
-            }
+            Ok(()) => Ok(true), Err(e) => Err(self.failure(start, e)),
+        }
+    }
+
+    pub fn next_dynamic(&mut self) -> Result<Option<crate::DynamicDocument>, Error> {
+        let mut bytes = Scratch::growing();
+        let (start, _) = match self.frame(&mut bytes) {
+            Ok(Some(pair)) => pair, Ok(None) => return Ok(None), Err(e) => return Err(e),
+        };
+        // A fresh growable frame contains exactly the initialized record.
+        match crate::parse_bytes(bytes.bytes()) {
+            Ok(doc) => Ok(Some(doc)), Err(e) => Err(self.failure(start, e)),
+        }
+    }
+
+    pub fn next_dynamic_as<T: Deserialize>(&mut self) -> Result<Option<T>, Error> {
+        let doc = match self.next_dynamic() {
+            Ok(Some(doc)) => doc, Ok(None) => return Ok(None), Err(e) => return Err(e),
+        };
+        match crate::from_dynamic(&doc) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) => Err(Error { offset: self.offset, kind: Kind::Schema(e) }),
         }
     }
 
@@ -182,6 +214,25 @@ impl<R: Read + Drop> ReaderStream<R> {
             },
             Ok(false) => Ok(ravel::Optional::None),
             Err(e) => Err(e),
+        }
+    }
+}
+
+/// Read to EOF, then validate exactly one JSON value.
+pub fn from_reader_dynamic<T: Deserialize, R: Read>(reader: &mut R) -> Result<T, Error> {
+    let mut bytes = crate::JsonBytes::new();
+    let mut chunk = [0u8; 256];
+    loop {
+        let n = match reader.read(&mut chunk, 256) {
+            Ok(n) => n, Err(-4) => continue,
+            Err(code) => return Err(Error { offset: bytes.len(), kind: Kind::Io(code) }),
+        };
+        if n > 256 { return Err(Error { offset: bytes.len(), kind: Kind::Io(-22) }); }
+        if n == 0 { return crate::from_bytes(bytes.as_bytes()); }
+        let mut i = 0usize;
+        while i < n {
+            if !bytes.push(chunk[i]) { return Err(Error { offset: bytes.len(), kind: Kind::Capacity }); }
+            i += 1;
         }
     }
 }

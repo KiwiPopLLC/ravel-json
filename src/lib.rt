@@ -1,4 +1,5 @@
 //! JSON values, typed decoding, streaming and serialization in caller storage.
+mod scratch;
 mod read;
 pub use read::{parse, decode, parse_value, from_slice, from_slice_detailed, StreamDeserializer};
 pub use read::from_slice as from_str;
@@ -55,11 +56,11 @@ mod location;
 pub use location::{Category, Location};
 
 pub mod io;
-pub use io::{ReaderStream, Buffer, from_reader, to_vec, to_vec_pretty};
+pub use io::{ReaderStream, Buffer, from_reader, from_reader_dynamic, to_vec, to_vec_pretty};
 
 mod grow;
 pub use grow::JsonBytes;
 pub use write::{to_bytes, to_bytes_pretty};
 
-pub use read::{parse_dynamic, from_slice_dynamic};
+pub use read::{parse_dynamic, parse_bytes, from_slice_dynamic, from_bytes, from_str_dynamic};
 pub use ravel::{DynamicDocument, DynamicValue};

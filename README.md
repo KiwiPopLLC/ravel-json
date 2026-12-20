@@ -7,9 +7,13 @@ For generic field and element helpers, import `ravel::DeserializerExt` or `ravel
 ## Dynamically allocated trees
 
 Use [Ravel PR 13](https://github.com/KiwiPopLLC/ravel/pull/13) or its merged revision. `parse_dynamic(input, len)` returns an owned `DynamicDocument`
-with growing node and scalar storage. It uses a temporary page mapping of
-twice the input array capacity rounded up to whole pages, released before
-return. No input or scratch borrow survives parsing.
+with growing node and scalar storage. Temporary storage grows with the
+deepest container and the longest decoded string. Number tokens come
+directly from the input. No input or scratch borrow survives parsing.
+
+Use `parse_bytes(&[u8])` to parse a runtime-sized byte slice.
+`from_bytes::<T>` and `from_str_dynamic::<T>` decode a typed value
+from a byte slice or UTF-8 string. Both require exactly one JSON value.
 
 ```rattle
 use ravel::Deserializer;
@@ -157,15 +161,20 @@ counts bytes already transferred. See the [buffer tests](tests/buffers.rt).
 must be separated by JSON whitespace. Each call waits for a separator
 or EOF and buffers one complete value, including its internal whitespace.
 The cursor keeps up to 256 bytes of read-ahead. The entire stream can
-exceed the caller buffer. Size it for the largest single encoded value.
+exceed the caller buffer. Size it for the largest single encoded value,
+or use `next_dynamic()` and `next_dynamic_as::<T>()` for growable records.
+`from_reader_dynamic` reads to EOF and requires one value. These growable
+paths depend on available memory. Use the bounded APIs for a fixed limit.
 `byte_offset()` counts consumed bytes including the first separator.
 I/O, syntax and capacity failures stop the cursor. Schema errors allow
 the next read. Dropping the cursor discards unread buffered input.
 
 `to_bytes(&value)` returns an owned `JsonBytes`. Borrow the UTF-8 output
-with `as_bytes()`. Storage grows by doubling page mappings and is released
+with `as_bytes()` or `as_str()`. Call `write_to(&mut writer)` to send
+it through `io::Write`. Short writes and interruptions are retried.
+Errors carry the number of bytes accepted. Storage grows by doubling page mappings and is released
 on drop. Frame storage grows with maximum nesting depth. Allocation
-failure or excessive nesting returns `Kind::Capacity`. Existing document
+failure returns `Kind::Capacity`. Existing document
 and fixed-buffer APIs keep their original limits.
 
 ## Preserve raw JSON
@@ -198,15 +207,8 @@ The fast test skips verification. A verified build must pass the contracts, theo
 
 The crate root uses plain Rattle. Modules marked `#![dialect(Rust)]` use runtime bounds and arithmetic checks, and integer casts there can truncate. The proof covers safety under the declared contracts. It allows panics and does not establish complete format correctness. Run the test program as a separate behavior check.
 
-The focused theorem and typing checks pass for
-`--only io-impl-ReaderStream --only grow-` with `--max-type-depth 12`.
-These checks cover reader bounds and the JSON output wrapper under
-Ravel's contracts. The full theorem still needs a proof of the scratch
-mapping in [parse_dynamic](src/read.rt). Ravel's underlying allocation
-and slice operations have separate proof obligations.
-
-
-Focused theorem and typing checks also pass for `--only pointer-`,
-`--only write-to_bytes` and `--only write-growing` under the declared
-contracts. See [the dynamic tests](tests/dynamic.rt) for escaped paths,
-duplicate keys, long strings and pretty output.
+The whole Ravel JSON library passes the theorem and typing steps with
+`--max-type-depth 12` under the declared core and Ravel contracts. This
+includes the dynamic reader, which uses Ravel's growable storage. Ravel's
+allocator, raw pointers and slice construction still have open proof
+obligations. These checks do not cover the application or Linux verdict.
