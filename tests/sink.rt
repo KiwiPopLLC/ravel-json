@@ -1,0 +1,56 @@
+#![dialect(Rust)]
+use ravel_json::{Buffer, Error, Kind, to_sink, to_sink_pretty, to_bytes_indented};
+use ravel_json::io::Write;
+
+struct Sink { sent: usize, limit: usize, interrupted: bool, error: isize }
+
+impl Write for Sink {
+    fn write<const N: usize>(&mut self, bytes: &[u8; N], at: usize, len: usize) -> Result<usize, isize> {
+        if !self.interrupted { self.interrupted = true; return Err(-4); }
+        if self.sent == self.limit {
+            if self.error == 0 { return Ok(0); }
+            if self.error == 1 { return Ok(len + 1); }
+            return Err(self.error);
+        }
+        let mut i = 0usize;
+        while i < len && i < 7 && self.sent < self.limit {
+            if bytes[at + i] != b'7' { return Err(-5); }
+            self.sent += 1;
+            i += 1;
+        }
+        Ok(i)
+    }
+}
+
+pub fn run() -> u8 {
+    let doc = match ravel_json::parse_bytes(&[b'7'; 523]) { Ok(v) => v, Err(_) => return 1 };
+    let mut sink = Sink { sent: 0, limit: 523, interrupted: false, error: -5 };
+    match to_sink(&doc, &mut sink) { Ok(523) => {}, _ => return 2 }
+    if sink.sent != 523 { return 3; }
+    sink.sent = 0;
+    sink.limit = 311;
+    match to_sink(&doc, &mut sink) { Err(Error { offset: 311, kind: Kind::Io(-5) }) => {}, _ => return 4 }
+    sink.sent = 0;
+    sink.limit = 520;
+    sink.error = 0;
+    match to_sink(&doc, &mut sink) { Err(Error { offset: 520, kind: Kind::Io(-32) }) => {}, _ => return 5 }
+    sink.sent = 0;
+    sink.limit = 0;
+    sink.error = 1;
+    match to_sink(&doc, &mut sink) { Err(Error { offset: 0, kind: Kind::Io(-22) }) => {}, _ => return 6 }
+    let v = (true, (2u8, 3u8));
+    let mut buf = Buffer::<64>::new();
+    match to_sink_pretty(&v, &mut buf, " x") {
+        Err(Error { offset: 1, kind: Kind::Syntax }) => {}, _ => return 7,
+    }
+    if buf.len() != 0 { return 8; }
+    let n = match to_sink_pretty(&v, &mut buf, "\t") { Ok(v) => v, Err(_) => return 9 };
+    let text = match core::str::from_utf8(&buf.bytes()[..n]) { Ok(v) => v, Err(_) => return 10 };
+    if text != "[\n\ttrue,\n\t[\n\t\t2,\n\t\t3\n\t]\n]" { return 11; }
+    let owned = match to_bytes_indented(&v, "\t") { Ok(v) => v, Err(_) => return 12 };
+    match owned.as_str() { Ok(s) => if s != text { return 13; }, Err(_) => return 14 }
+    let mut short = Buffer::<3>::new();
+    match to_sink(&true, &mut short) {
+        Err(Error { offset: 3, kind: Kind::Io(-28) }) => 0, _ => 15,
+    }
+}

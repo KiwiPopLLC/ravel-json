@@ -1,13 +1,16 @@
 #![dialect(Rust)]
 use crate::{Kind, Error};
+use crate::io::Write;
 
-enum Output<'a, const M: usize> {
+enum Output<'a, const M: usize, W: Write> {
     Fixed(&'a mut [u8; M]),
     Growing(&'a mut crate::JsonBytes),
+    Sink(&'a mut W, &'a mut [u8; 256], usize),
 }
 
-struct Writer<'a, const M: usize> {
-    buffer: Output<'a, M>,
+struct Writer<'a, const M: usize, W: Write = crate::Buffer<0>> {
+    buffer: Output<'a, M, W>,
+    failure: Option<Error>,
     used: usize,
     full: bool,
 }
@@ -19,10 +22,41 @@ fn hex(value: u8) -> u8
     if value < 10 { b'0' + value } else { b'a' + (value - 10) }
 }
 
-impl<'a, const M: usize> Writer<'a, M> {
+impl<'a, const M: usize, W: Write> Writer<'a, M, W> {
+    fn flush(&mut self) -> Result<(), Error> {
+        if let Output::Sink(sink, buf, len) = &mut self.buffer {
+            let mut at = 0usize;
+            while at < *len {
+                let left = *len - at;
+                let code = match sink.write(buf, at, left) {
+                    Err(-4) => continue,
+                    Err(code) => code,
+                    Ok(0) => -32,
+                    Ok(n) => {
+                        if n > left { -22 } else { at += n; continue; }
+                    }
+                };
+                return Err(Error { offset: self.used - *len + at, kind: Kind::Io(code) });
+            }
+            *len = 0;
+        }
+        Ok(())
+    }
+
     fn byte(&mut self, b: u8) {
         if self.full { return; }
+        if let Output::Sink(_, _, 256) = &self.buffer {
+            if let Err(e) = self.flush() {
+                self.failure = Some(e);
+                self.full = true;
+                return;
+            }
+        }
         match &mut self.buffer {
+            Output::Sink(_, buf, len) => {
+                buf[*len] = b;
+                *len += 1;
+            }
             Output::Fixed(bytes) => {
                 if self.used == M { self.full = true; return; }
                 bytes[self.used] = b;
@@ -60,7 +94,9 @@ impl<'a, const M: usize> Writer<'a, M> {
         self.byte(b'"');
     }
 
-    fn finish(self) -> Result<usize, Error> {
+    fn finish(mut self) -> Result<usize, Error> {
+        if let Some(e) = self.failure.take() { return Err(e); }
+        self.flush()?;
         if self.full {
             Err(Error { offset: self.used, kind: Kind::Capacity })
         } else {
@@ -76,7 +112,7 @@ pub fn quote<const N: usize, const M: usize>(
     if len > N { return Err(Error { offset: N, kind: Kind::Capacity }); }
     let at = ravel::utf8_error(input, len);
     if at != len { return Err(Error { offset: at, kind: Kind::InvalidUtf8 }); }
-    let mut writer = Writer { buffer: Output::Fixed(output), used: 0, full: false };
+    let mut writer = Writer::<M> { failure: None, buffer: Output::Fixed(output), used: 0, full: false };
     writer.quoted(input, len);
     writer.finish()
 }
@@ -137,7 +173,7 @@ impl<'a, const M: usize> Writer<'a, M> {
 
 /// Emit compact JSON in object insertion order.
 pub fn write<const M: usize>(object: &ravel::Object, output: &mut [u8; M]) -> Result<usize, Error> {
-    let mut writer = Writer { buffer: Output::Fixed(output), used: 0, full: false };
+    let mut writer = Writer::<M> { failure: None, buffer: Output::Fixed(output), used: 0, full: false };
     writer.byte(b'{');
     let mut i = 0usize;
     while i < object.len() {
@@ -201,8 +237,9 @@ impl<const M: usize> Frames<M> {
 
 /// A direct serializer. Every open frame accounts for at least one
 /// output byte, so M bounds both the encoded size and nesting depth.
-pub struct Serializer<'a, const M: usize> {
-    out: Writer<'a, M>,
+pub struct Serializer<'a, const M: usize, W: Write = crate::Buffer<0>> {
+    out: Writer<'a, M, W>,
+    indent: &'a str,
     frames: Frames<M>,
     depth: usize,
     root: bool,
@@ -212,9 +249,9 @@ pub struct Serializer<'a, const M: usize> {
 impl<'a, const M: usize> Serializer<'a, M> {
     pub fn new(output: &'a mut [u8; M]) -> Self {
         Serializer {
-            out: Writer { buffer: Output::Fixed(output), used: 0, full: false },
+            out: Writer { failure: None, buffer: Output::Fixed(output), used: 0, full: false },
             frames: Frames::Fixed([Frame::ArrayStart; M]),
-            depth: 0, root: false, pretty: false,
+            depth: 0, root: false, pretty: false, indent: "  ",
         }
     }
 
@@ -224,13 +261,36 @@ impl<'a, const M: usize> Serializer<'a, M> {
         serializer
     }
 
+    pub fn indented(output: &'a mut [u8; M], indent: &'a str) -> Result<Self, Error> {
+        check_indent(indent)?;
+        let mut serializer = Serializer::pretty(output);
+        serializer.indent = indent;
+        Ok(serializer)
+    }
+}
+
+fn check_indent(indent: &str) -> Result<(), Error> {
+    let mut i = 0usize;
+    while i < indent.len() {
+        if indent.as_bytes()[i] != 32 && indent.as_bytes()[i] != 9 {
+            return Err(Error { offset: i, kind: Kind::Syntax });
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+impl<'a, const M: usize, W: Write> Serializer<'a, M, W> {
     fn line(&mut self) {
         if self.pretty {
             self.out.byte(10);
             let mut i = 0usize;
             while i < self.depth && !self.out.full {
-                self.out.byte(b' ');
-                self.out.byte(b' ');
+                let mut j = 0usize;
+                while j < self.indent.len() && !self.out.full {
+                    self.out.byte(self.indent.as_bytes()[j]);
+                    j += 1;
+                }
                 i += 1;
             }
         }
@@ -296,7 +356,7 @@ impl<'a, const M: usize> Serializer<'a, M> {
     }
 }
 
-impl<'a, const M: usize> ravel::Serializer for Serializer<'a, M> {
+impl<'a, const M: usize, W: Write> ravel::Serializer for Serializer<'a, M, W> {
     fn serialize_text(&mut self, text: &str) -> Result<(), ravel::Error> {
         if let Err(e) = self.prefix(true) { return Err(e); }
         self.out.byte(b'"');
@@ -418,21 +478,21 @@ impl<'a, const M: usize> Serializer<'a, M> {
 
 /// Serialize once with growing output and frame storage.
 pub fn to_bytes<T: ravel::Serialize>(value: &T) -> Result<crate::JsonBytes, Error> {
-    growing(value, false)
+    growing(value, false, "")
 }
 
 /// Use the same indentation and escaping as to_writer_pretty.
 pub fn to_bytes_pretty<T: ravel::Serialize>(value: &T) -> Result<crate::JsonBytes, Error> {
-    growing(value, true)
+    growing(value, true, "  ")
 }
 
-fn growing<T: ravel::Serialize>(value: &T, pretty: bool) -> Result<crate::JsonBytes, Error> {
+fn growing<T: ravel::Serialize>(value: &T, pretty: bool, indent: &str) -> Result<crate::JsonBytes, Error> {
     let mut bytes = crate::JsonBytes::new();
     {
         let mut s = Serializer::<0> {
-            out: Writer { buffer: Output::Growing(&mut bytes), used: 0, full: false },
+            out: Writer { failure: None, buffer: Output::Growing(&mut bytes), used: 0, full: false },
             frames: Frames::Growing(ravel::Growable::new()),
-            depth: 0, root: false, pretty,
+            depth: 0, root: false, pretty, indent,
         };
         match value.serialize(&mut s) {
             Ok(()) => if let Err(e) = s.finish() { return Err(e); },
@@ -441,4 +501,38 @@ fn growing<T: ravel::Serialize>(value: &T, pretty: bool) -> Result<crate::JsonBy
         }
     }
     Ok(bytes)
+}
+
+pub fn to_bytes_indented<T: ravel::Serialize>(value: &T, indent: &str) -> Result<crate::JsonBytes, Error> {
+    check_indent(indent)?;
+    growing(value, true, indent)
+}
+
+/// Only the current output chunk and the open container stack are retained.
+pub fn to_sink<T: ravel::Serialize, W: Write>(value: &T, sink: &mut W) -> Result<usize, Error> {
+    stream(value, sink, false, "")
+}
+
+pub fn to_sink_pretty<T: ravel::Serialize, W: Write>(
+    value: &T, sink: &mut W, indent: &str,
+) -> Result<usize, Error> {
+    check_indent(indent)?;
+    stream(value, sink, true, indent)
+}
+
+fn stream<T: ravel::Serialize, W: Write>(
+    value: &T, sink: &mut W, pretty: bool, indent: &str,
+) -> Result<usize, Error> {
+    let mut buf = [0u8; 256];
+    let mut s = Serializer::<0, W> {
+        out: Writer { buffer: Output::Sink(sink, &mut buf, 0), used: 0, full: false, failure: None },
+        frames: Frames::Growing(ravel::Growable::new()),
+        depth: 0, root: false, pretty, indent,
+    };
+    let result = value.serialize(&mut s);
+    if let Some(e) = s.out.failure.take() { return Err(e); }
+    match result {
+        Ok(()) => s.finish(),
+        Err(e) => Err(crate::read::model(e, s.out.used)),
+    }
 }

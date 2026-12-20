@@ -61,7 +61,7 @@ pub use io::{ReaderStream, Buffer, from_reader, from_reader_dynamic, to_vec, to_
 
 mod grow;
 pub use grow::JsonBytes;
-pub use write::{to_bytes, to_bytes_pretty};
+pub use write::{to_bytes, to_bytes_pretty, to_bytes_indented, to_sink, to_sink_pretty};
 
 pub use read::{ByteStream, from_bytes_detailed, parse_dynamic, parse_bytes, from_slice_dynamic, from_bytes, from_str_dynamic};
 pub use ravel::{DynamicDocument, DynamicValue};
