@@ -88,6 +88,19 @@ fn example() -> bool {
 
 [Pointer edits](tests/edit.rt) build a new document in caller storage. The source stays available, and errors clear the destination. `replace` requires an existing member. `add` inserts before an array index, appends at `/-`, or writes an object member. It replaces an existing key and requires the parent to exist. `remove` deletes an existing member. Only `add` and `replace` accept an empty path to replace the root. These operations keep sibling order and reject ambiguous duplicate keys.
 
+### Owned literals
+
+`json_dynamic!({"scores": [1, 2, count + 1]})` returns
+`Result<DynamicDocument, Error>` with the same expression syntax as
+`json!`. Both macros encode nonfinite floats as JSON null. The dynamic
+form grows token storage and owns the completed tree. A failed builder
+returns the first error and discards the partial tree.
+
+Decode an object into `ravel::DynamicMap<T>` for ordered, unique,
+runtime-sized UTF-8 keys. Use `DynamicMap<DynamicDocument>` for mixed
+value types. Typed maps reject duplicates. Dynamic tree lookup uses the
+last occurrence. See the [long-key and literal tests](tests/maps.rt).
+
 ### Multiple edits
 
 Use `Batch<E, B>` to stage updates without changing the original. It holds two documents and rebuilds the current tree once per edit. `set` creates missing object parents and converts null parents to objects. Array indices must already exist. `add` inserts or appends, and `remove` requires an existing target. Preserve the first returned error. After a failed operation the batch refuses further edits and `finish` returns an unbalanced schema error. Only a successful finish publishes the new document.
