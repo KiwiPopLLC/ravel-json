@@ -28,6 +28,13 @@ escaping, array-index checks and byte offsets as `pointer`. It keeps the
 dynamic tree's last-key lookup behavior. Use `scalar_str()` on the result
 to borrow decoded strings and exact number tokens. `to_bytes(&root)`
 and `to_bytes_pretty(&root)` grow both output and container storage. Pretty output uses two spaces per nesting level.
+Use `pointer_str(&root, path)` with a runtime `&str` and either view type.
+The result borrows only the document. Ordinary segments borrow the path
+during lookup. Escaped segments reuse growing scratch space. The array
+and length APIs retain fixed scratch space. Import `ravel::BorrowedExt`
+to decode a borrowed record from the result with `decode_borrowed()`.
+See [pointer tests](tests/paths.rt) for error offsets and long paths.
+
 See [the dynamic tests](tests/dynamic.rt) for large arrays and long strings.
 
 `to_dynamic(&value)` and `from_dynamic(&doc)` convert typed data to and
@@ -37,7 +44,9 @@ whitespace-separated value with temporary scratch space per call.
 A schema error consumes one value. Syntax errors terminate the stream.
 
 Use `DynamicBatch::new(&doc)` to stage `add`, `replace`, `remove` and `set`.
-Each edit rebuilds the tree and uses path-sized stack storage. The last
+The `set_str`, `add_str`, `remove_str` and `replace_str` methods take
+runtime-sized UTF-8 paths. Each edit rebuilds the tree with growing storage
+for ancestors and escaped segments. The last
 matching member wins. Removing it can expose an earlier duplicate.
 `finish()` returns a new document only if all edits succeeded. The source
 stays intact. New values use the JSON convention of null for nonfinite floats.
