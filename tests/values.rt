@@ -1,0 +1,53 @@
+#![dialect(Rust)]
+use ravel::{Deserialize, Serialize};
+use ravel_json::{DynamicBatch, DynamicDocument, ExactNumber, from_bytes, parse_bytes, to_bytes};
+
+fn equals(doc: &DynamicDocument, expected: &str) -> bool {
+    let bytes = match to_bytes(doc) { Ok(v) => v, Err(_) => return false };
+    match bytes.as_str() { Ok(s) => s == expected, _ => false }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Amount { n: ExactNumber }
+
+pub fn run() -> u8 {
+    let data = r#"{"z":3,"a":[{"β":0,"a":1.00,"a":2},[],{}],"a/b":true,"":1}"#;
+    let doc = match parse_bytes(data.as_bytes()) { Ok(v) => v, Err(_) => return 1 };
+    let mut batch = match DynamicBatch::new(&doc) { Ok(v) => v, Err(_) => return 2 };
+    if let Err(_) = batch.sort_all_objects() { return 3; }
+    let taken = match batch.take(b"/a/0") { Ok(v) => v, Err(_) => return 4 };
+    if !equals(&taken, r#"{"a":1.00,"a":2,"β":0}"#) { return 5; }
+    let flag = match batch.take_str("/a~1b") { Ok(v) => v, Err(_) => return 6 };
+    if !equals(&flag, "true") { return 7; }
+    let sorted = match batch.take_str("") { Ok(v) => v, Err(_) => return 8 };
+    if !equals(&sorted, r#"{"":1,"a":[null,[],{}],"a/b":null,"z":3}"#) { return 9; }
+    let empty = match batch.finish() { Ok(v) => v, Err(_) => return 10 };
+    let root = match empty.root() { Ok(v) => v, Err(_) => return 11 };
+    if let Err(_) = root.as_null() { return 12; }
+    if !equals(&doc, data) { return 13; }
+    let mut failed = match DynamicBatch::new(&doc) { Ok(v) => v, Err(_) => return 14 };
+    if let Ok(_) = failed.take_str("/missing") { return 15; }
+    if let Ok(_) = failed.finish() { return 16; }
+    let mut input = [b'8'; 1030];
+    input[0] = b'{'; input[1] = b'"'; input[2] = b'n'; input[3] = b'"'; input[4] = b':';
+    input[1029] = b'}';
+    let amount = match from_bytes::<Amount>(&input) { Ok(v) => v, Err(_) => return 17 };
+    if amount.n.len() != 1024 || amount.n.is_u128() { return 18; }
+    let bytes = match to_bytes(&amount) { Ok(v) => v, Err(_) => return 19 };
+    if bytes.len() != input.len() { return 20; }
+    let mut i = 0usize;
+    while i < 1030 {
+        if bytes.as_bytes()[i] != input[i] { return 21; }
+        i += 1;
+    }
+    let mut deep = [b'['; 4097];
+    deep[2048] = b'1';
+    let mut i = 2049usize;
+    while i < 4097 { deep[i] = b']'; i += 1; }
+    let tree = match parse_bytes(&deep) { Ok(v) => v, Err(_) => return 22 };
+    let view = match tree.root() { Ok(v) => v, Err(_) => return 23 };
+    let sorted = match ravel_json::sort_all_objects(&view) { Ok(v) => v, Err(_) => return 24 };
+    let text = match core::str::from_utf8(&deep) { Ok(v) => v, _ => return 25 };
+    if !equals(&sorted, text) { return 26; }
+    0
+}

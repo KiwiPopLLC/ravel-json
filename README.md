@@ -51,6 +51,17 @@ matching member wins. Removing it can expose an earlier duplicate.
 `finish()` returns a new document only if all edits succeeded. The source
 stays intact. New values use the JSON convention of null for nonfinite floats.
 
+Use `DynamicBatch::take_str` to extract an owned subtree and leave a null
+at the same path. `take` accepts a byte array. Taking the empty path moves
+out the whole tree. An invalid path invalidates the batch.
+
+`sort_all_objects(&root)` takes either view and returns a new dynamic
+document. `DynamicBatch::sort_all_objects()` stages the same operation.
+It orders decoded keys by UTF-8 bytes, preserves the order of equal keys
+and leaves array positions intact. The iterative traversal uses growing
+storage for the open frames and a stable merge sort for each object.
+See [value tests](tests/values.rt).
+
 ## Read any JSON value
 
 ```rattle
@@ -144,6 +155,12 @@ to collect extra fields into a flattened map.
 Call `to_writer(&value, output)` or `to_writer_pretty` on any `ravel::Serialize` type, including a borrowed subtree. The aliases `to_string` and `to_string_pretty` use the same borrowed UTF-8 output arrays. Read only the first `n` bytes on `Ok(n)`. Discard partial output on error. Pretty output uses two spaces per level. `Serializer::new` and `Serializer::pretty` support direct event writes. Call `finish()` after writing one balanced value. A serializer uses one frame slot per output byte of capacity.
 
 ## Owned numbers and buffered I/O
+
+For typed records with longer exact numbers, use `ExactNumber` with
+`from_bytes` and `to_bytes`. It owns validated token bytes and preserves
+the original exponent and fraction. A numeric conversion can still fail
+if the target type cannot represent the value. `Number` remains the
+fixed-capacity option.
 
 `Number` is Ravel's owned decimal type. It stores up to 128 bytes of the
 original token. Use `Number::from_str(b"3.140E-2")` or `value.as_number()`

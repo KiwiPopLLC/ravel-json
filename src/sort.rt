@@ -1,0 +1,102 @@
+#![dialect(Rust)]
+//! Rebuild an ordered tree without recursion. Equal keys retain source order.
+use ravel::{Borrowed, Deserializer, DynamicDocument, Error, Growable, Kind, Serialize, Serializer};
+
+type Entry<'a, D> = (&'a str, D);
+
+fn before_or_equal(a: &str, b: &str) -> bool {
+    let mut i = 0usize;
+    while i < a.len() && i < b.len() {
+        let x = a.as_bytes()[i];
+        let y = b.as_bytes()[i];
+        if x != y { return x < y; }
+        i += 1;
+    }
+    a.len() <= b.len()
+}
+
+// Each pass doubles the sorted run length. No entry owns its key or value.
+fn members<'a, D: Borrowed<'a> + Copy>(object: &D) -> Result<Growable<Entry<'a, D>>, Error> {
+    let mut items = Growable::new();
+    let mut pos = 0usize;
+    while items.len() < object.len() {
+        let (key, value) = object.next_pair(&mut pos)?;
+        items.push((key.borrow_str()?, value))?;
+    }
+    let len = items.len();
+    let mut scratch = Growable::new();
+    let mut width = 1usize;
+    while width < len {
+        let input = items.as_slice();
+        let mut start = 0usize;
+        while start < len {
+            let mid = if width < len - start { start + width } else { len };
+            let end = if width < len - mid { mid + width } else { len };
+            let mut left = start;
+            let mut right = mid;
+            while left < mid || right < end {
+                if right == end || (left < mid && before_or_equal(input[left].0, input[right].0)) {
+                    scratch.push(input[left])?;
+                    left += 1;
+                } else {
+                    scratch.push(input[right])?;
+                    right += 1;
+                }
+            }
+            start = end;
+        }
+        core::mem::swap(&mut items, &mut scratch);
+        scratch.clear();
+        width = if width <= len - width { width + width } else { len };
+    }
+    Ok(items)
+}
+
+enum Frame<'a, D> {
+    Array(D, usize, usize),
+    Object(Growable<Entry<'a, D>>, usize),
+}
+
+/// Return an owned tree sorted by decoded UTF-8 key bytes at every depth.
+pub fn sort_all_objects<'a, D: Borrowed<'a> + Copy + Serialize>(root: &D) -> Result<DynamicDocument, Error> {
+    let mut out = DynamicDocument::new();
+    let mut stack = Growable::new();
+    let mut current = *root;
+    loop {
+        match current.kind() {
+            Kind::Array => {
+                out.serialize_seq()?;
+                stack.push(Frame::Array(current, 0, 0))?;
+            }
+            Kind::Object => {
+                out.serialize_map()?;
+                stack.push(Frame::Object(members(&current)?, 0))?;
+            }
+            _ => current.serialize(&mut out)?,
+        }
+        loop {
+            if stack.is_empty() { return Ok(out); }
+            let top = stack.len() - 1;
+            match stack.get_mut(top)? {
+                Frame::Array(parent, pos, i) => {
+                    if *i < parent.len() {
+                        current = parent.next_item(pos)?;
+                        *i += 1;
+                        break;
+                    }
+                }
+                Frame::Object(items, i) => {
+                    if *i < items.len() {
+                        let (key, value) = items.as_slice()[*i];
+                        out.serialize_text(key)?;
+                        current = value;
+                        *i += 1;
+                        break;
+                    }
+                }
+            }
+            stack.pop()?;
+            out.end()?;
+        }
+    }
+}

@@ -293,3 +293,48 @@ impl DynamicBatch {
         Ok(self.current)
     }
 }
+
+impl DynamicBatch {
+    /// Return the selected value and leave null in its place. A failed
+    /// selection or allocation invalidates the batch like any other edit.
+    pub fn take_str(&mut self, path: &str) -> Result<crate::DynamicDocument, Error> {
+        if self.failed { return Err(model(ravel::Error::Unbalanced, 0)); }
+        self.failed = true;
+        if path.is_empty() {
+            let empty = match crate::to_dynamic(&()) { Ok(v) => v, Err(e) => return Err(model(e, 0)) };
+            self.failed = false;
+            return Ok(core::mem::replace(&mut self.current, empty));
+        }
+        let taken = {
+            let root = match self.current.root() { Ok(v) => v, Err(e) => return Err(model(e, 0)) };
+            let value = crate::pointer_str(&root, path)?;
+            match crate::to_dynamic(&value) { Ok(v) => v, Err(e) => return Err(model(e, path.len())) }
+        };
+        self.failed = false;
+        self.replace_str(path, &())?;
+        Ok(taken)
+    }
+
+    pub fn take<const N: usize>(&mut self, path: &[u8; N]) -> Result<crate::DynamicDocument, Error> {
+        if self.failed { return Err(model(ravel::Error::Unbalanced, 0)); }
+        match core::str::from_utf8(path) {
+            Ok(s) => self.take_str(s),
+            Err(e) => {
+                self.failed = true;
+                Err(Error { offset: e.valid_up_to(), kind: Kind::InvalidUtf8 })
+            }
+        }
+    }
+
+    pub fn sort_all_objects(&mut self) -> Result<(), Error> {
+        if self.failed { return Err(model(ravel::Error::Unbalanced, 0)); }
+        self.failed = true;
+        let next = {
+            let root = match self.current.root() { Ok(v) => v, Err(e) => return Err(model(e, 0)) };
+            match crate::sort_all_objects(&root) { Ok(v) => v, Err(e) => return Err(model(e, 0)) }
+        };
+        self.current = next;
+        self.failed = false;
+        Ok(())
+    }
+}
