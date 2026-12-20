@@ -286,16 +286,37 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
+    fn text<S: Serializer>(&mut self, buf: &mut Scratch<'_, u8>, out: &mut S) -> Result<(), Error> {
+        let at = self.pos;
+        if !self.eat(b'"') { return Err(self.error(Kind::Syntax)); }
+        let start = self.pos;
+        if let Scratch::Growing(_) = &*buf {
+            while self.peek() >= 32 && self.peek() != b'\\' {
+                if self.peek() == b'"' {
+                    let text = match core::str::from_utf8(&self.input[start..self.pos]) {
+                        Ok(text) => text,
+                        Err(e) => return Err(Error { offset: start + e.valid_up_to(), kind: Kind::InvalidUtf8 }),
+                    };
+                    self.pos += 1;
+                    return match out.serialize_text(text) { Ok(()) => Ok(()), Err(e) => Err(model(e, at)) };
+                }
+                self.pos += 1;
+            }
+        }
+        // Fixed scratch enforces the caller's capacity. Escaped strings
+        // always use the established Unicode and surrogate-pair decoder.
+        self.pos = at;
+        let n = self.string_into(buf)?;
+        let text = match core::str::from_utf8(&buf.bytes()[..n]) {
+            Ok(s) => s, Err(_) => return Err(Error { offset: at, kind: Kind::InvalidUtf8 }),
+        };
+        match out.serialize_text(text) { Ok(()) => Ok(()), Err(e) => Err(model(e, at)) }
+    }
+
     fn scalar<S: Serializer>(&mut self, buf: &mut Scratch<'_, u8>, out: &mut S) -> Result<(), Error> {
         let at = self.pos;
         let step = match self.peek() {
-            b'"' => {
-                let n = match self.string_into(buf) { Ok(n) => n, Err(e) => return Err(e) };
-                match core::str::from_utf8(&buf.bytes()[..n]) {
-                    Ok(text) => out.serialize_text(text),
-                    Err(_) => return Err(Error { offset: at, kind: Kind::InvalidUtf8 }),
-                }
-            }
+            b'"' => return self.text(buf, out),
             b'n' => {
                 if let Err(e) = self.literal(b"null") { return Err(e); }
                 out.serialize_unit()
@@ -350,12 +371,7 @@ impl<'a> Reader<'a> {
                 self.space();
             }
             if depth != 0 && object.bytes()[depth - 1] {
-                let key_at = self.pos;
-                let len = match self.string_into(buf) { Ok(n) => n, Err(e) => return Err(e) };
-                let key = match core::str::from_utf8(&buf.bytes()[..len]) {
-                    Ok(k) => k, Err(_) => return Err(Error { offset: key_at, kind: Kind::InvalidUtf8 }),
-                };
-                if let Err(e) = out.serialize_text(key) { return Err(model(e, key_at)); }
+                self.text(buf, out)?;
                 self.space();
                 if !self.eat(b':') { return Err(self.error(Kind::Syntax)); }
                 self.space();
@@ -584,4 +600,74 @@ pub(crate) fn dynamic_token(input: &[u8], out: &mut ravel::DynamicDocument) -> R
     r.space();
     if r.pos != input.len() { return Err(r.error(Kind::Syntax)); }
     Ok(())
+}
+
+/// Streaming access to runtime-sized input. Raw ranges borrow the input,
+/// never the cursor or its reusable scratch space.
+pub struct ByteStream<'a> {
+    reader: Reader<'a>,
+    frames: Scratch<'a, bool>,
+    text: Scratch<'a, u8>,
+    failed: bool,
+    offset: usize,
+}
+
+impl<'a> ByteStream<'a> {
+    pub fn new(input: &'a [u8]) -> Result<Self, Error> {
+        if let Err(e) = core::str::from_utf8(input) {
+            return Err(Error { offset: e.valid_up_to(), kind: Kind::InvalidUtf8 });
+        }
+        Ok(ByteStream {
+            reader: Reader { input, len: input.len(), pos: 0 },
+            frames: Scratch::growing(), text: Scratch::growing(), failed: false, offset: 0,
+        })
+    }
+
+    /// End of the most recent complete value. A malformed next token leaves
+    /// that position available for retry with a longer input.
+    pub fn byte_offset(&self) -> usize { self.offset }
+
+    fn consume<S: Serializer>(&mut self, out: &mut S) -> Result<Option<crate::RawFragment<'a>>, Error> {
+        if self.failed { return Ok(None); }
+        self.reader.space();
+        if self.reader.pos == self.reader.len { self.offset = self.reader.pos; return Ok(None); }
+        self.failed = true;
+        let start = self.reader.pos;
+        let first = self.reader.peek();
+        self.reader.tree(out, &mut self.frames, &mut self.text)?;
+        let end = self.reader.pos;
+        // Strings and containers have an unambiguous closing delimiter.
+        // After literals and numbers, reject a run-on token such as 1true.
+        if end < self.reader.len && first != b'"' && first != b'[' && first != b'{' {
+            match self.reader.peek() {
+                b' ' | 9 | 10 | 13 | b'"' | b'[' | b'{' => {},
+                _ => return Err(self.reader.error(Kind::Syntax)),
+            }
+        }
+        self.offset = end;
+        self.failed = false;
+        Ok(Some(crate::RawFragment { input: self.reader.input, start, end }))
+    }
+
+    pub fn next_raw(&mut self) -> Result<Option<crate::RawFragment<'a>>, Error> {
+        self.consume(&mut crate::raw::Validate)
+    }
+
+    pub fn next_dynamic(&mut self) -> Result<Option<ravel::DynamicDocument>, Error> {
+        let mut doc = ravel::DynamicDocument::new();
+        match self.consume(&mut doc)? { Some(_) => Ok(Some(doc)), None => Ok(None) }
+    }
+
+    pub fn next_as<T: Deserialize>(&mut self) -> Result<Option<T>, Error> {
+        let doc = match self.next_dynamic()? { Some(doc) => doc, None => return Ok(None) };
+        match crate::from_dynamic(&doc) {
+            Ok(v) => Ok(Some(v)), Err(e) => Err(model(e, self.offset)),
+        }
+    }
+}
+
+/// Supply field or element context without requiring a compile-time input length.
+pub fn from_bytes_detailed<T: Deserialize>(input: &[u8]) -> Result<T, Error> {
+    let doc = parse_bytes(input)?;
+    match doc.decode_detailed() { Ok(v) => Ok(v), Err(e) => Err(model(e, input.len())) }
 }
