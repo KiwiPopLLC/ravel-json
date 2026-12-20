@@ -2,9 +2,10 @@
 //! Edit one pointer in a single pass over a tree. The destination can have
 //! a different capacity. The source and any borrowed replacement stay valid.
 use crate::{Document, Error, Kind, Value};
-use crate::pointer::Path;
+use crate::pointer::{checked, Path};
+use crate::scratch::Scratch;
 use crate::read::model;
-use ravel::{Deserializer, Serialize, Serializer};
+use ravel::{Borrowed, Deserializer, Serialize, Serializer};
 
 #[derive(Clone, Copy)]
 enum Operation { Add, Replace, Remove, Set }
@@ -15,32 +16,28 @@ fn null<D: Deserializer>(v: &D) -> bool { match v.kind() { ravel::Kind::Null => 
 
 /// Return the matching entry ordinal. For a new key, use the insertion
 /// point at the end. Match the lookup policy of each document type.
-fn locate<D: Deserializer, const N: usize>(
-    value: &D, path: &Path<'_, N>, adding: bool, last: bool,
+fn locate<'a, D: Borrowed<'a>>(
+    value: &D, path: &Path<'_>, adding: bool, last: bool,
 ) -> Result<usize, Error> {
     let at = path.start;
     let len = value.len();
     if array(value) {
-        if adding && path.size == 1 && path.key[0] == b'-' { return Ok(len); }
+        if adding && path.key()? == "-" { return Ok(len); }
         let n = match path.index() { Ok(i) => i, Err(e) => return Err(e) };
         if n < len || (adding && n == len) { return Ok(n); }
         return Err(model(ravel::Error::Index, at));
     }
     if !object(value) { return Err(model(ravel::Error::TypeMismatch, at)); }
+    let target = path.key()?;
     let mut pos = 0usize;
     let mut i = 0usize;
     let mut found = len;
     while i < len {
         let (key, _) = match value.next_pair(&mut pos) { Ok(v) => v, Err(e) => return Err(model(e, at)) };
-        if key.len() == path.size {
-            let mut bytes = [0u8; N];
-            if let Err(e) = key.copy_to(&mut bytes) { return Err(model(e, at)); }
-            let mut j = 0usize;
-            while j < path.size && bytes[j] == path.key[j] { j += 1; }
-            if j == path.size {
-                if found != len && !last { return Err(model(ravel::Error::DuplicateKey, at)); }
-                found = i;
-            }
+        let name = match key.borrow_str() { Ok(v) => v, Err(e) => return Err(model(e, at)) };
+        if name == target {
+            if found != len && !last { return Err(model(ravel::Error::DuplicateKey, at)); }
+            found = i;
         }
         i += 1;
     }
@@ -74,11 +71,10 @@ fn copy_range<D: Deserializer + Serialize, S: Serializer>(
     Ok(())
 }
 
-fn rewrite<T: Serialize, D: Deserializer + Serialize + Copy, const N: usize, S: Serializer>(
-    root: &D, last: bool, cursor: &mut Path<'_, N>, op: Operation, item: &T, out: &mut S,
+fn rewrite<'a, T: Serialize, D: Borrowed<'a> + Serialize + Copy, S: Serializer>(
+    root: &D, last: bool, cursor: &mut Path<'_>, op: Operation, item: &T, out: &mut S,
+    mut parents: Scratch<'_, (D, usize)>,
 ) -> Result<(), Error> {
-    let mut parents = [*root; N];
-    let mut resume = [0usize; N];
     let mut depth = 0usize;
     let mut value = *root;
     let remove = match op { Operation::Remove => true, _ => false };
@@ -90,7 +86,7 @@ fn rewrite<T: Serialize, D: Deserializer + Serialize + Copy, const N: usize, S: 
         if setting && (missing || null(&value)) {
             if let Err(e) = cursor.advance() { return Err(e); }
             if let Err(e) = out.serialize_map() { return Err(model(e, cursor.start)); }
-            if let Err(e) = out.serialize_str(&cursor.key, cursor.size) { return Err(model(e, cursor.start)); }
+            if let Err(e) = out.serialize_text(cursor.key()?) { return Err(model(e, cursor.start)); }
             created += 1;
             continue;
         }
@@ -98,17 +94,16 @@ fn rewrite<T: Serialize, D: Deserializer + Serialize + Copy, const N: usize, S: 
         let at = cursor.start;
         let adding = match op { Operation::Add => cursor.done(), _ => false };
         let index = match locate(&value, cursor, adding || (setting && object(&value)), last) { Ok(i) => i, Err(e) => return Err(e) };
-        if depth == N { return Err(model(ravel::Error::Capacity, at)); }
 
         let open = if object(&value) { out.serialize_map() } else { out.serialize_seq() };
         if let Err(e) = open { return Err(model(e, at)); }
         if let Err(e) = copy_range(&value, 0, index, out) { return Err(model(e, at)); }
         if object(&value) && !(cursor.done() && remove) {
-            if let Err(e) = out.serialize_str(&cursor.key, cursor.size) { return Err(model(e, at)); }
+            if let Err(e) = out.serialize_text(cursor.key()?) { return Err(model(e, at)); }
         }
-        parents[depth] = value;
         // Inserting into an array shifts the original element to the right.
-        resume[depth] = if index == value.len() || (adding && array(&value)) { index } else { index + 1 };
+        let resume = if index == value.len() || (adding && array(&value)) { index } else { index + 1 };
+        parents.put(depth, (value, resume), at)?;
         depth += 1;
         if !cursor.done() && setting && index == value.len() {
             missing = true;
@@ -129,8 +124,8 @@ fn rewrite<T: Serialize, D: Deserializer + Serialize + Copy, const N: usize, S: 
     }
     while depth != 0 {
         depth -= 1;
-        let parent = parents[depth];
-        if let Err(e) = copy_range(&parent, resume[depth], parent.len(), out) {
+        let (parent, resume) = parents.bytes()[depth];
+        if let Err(e) = copy_range(&parent, resume, parent.len(), out) {
             return Err(model(e, cursor.start));
         }
         if let Err(e) = out.end() { return Err(model(e, cursor.start)); }
@@ -142,8 +137,10 @@ fn apply<T: Serialize, const E: usize, const B: usize, const N: usize, const O: 
     root: &Value<'_, E, B>, path: &[u8; N], len: usize, op: Operation, item: &T, out: &mut Document<O, P>,
 ) -> Result<(), Error> {
     out.clear();
-    let mut cursor = match Path::new(path, len) { Ok(v) => v, Err(e) => return Err(e) };
-    if let Err(e) = rewrite(root, false, &mut cursor, op, item, &mut crate::value::Tree { doc: out }) {
+    let mut buf = [0u8; N];
+    let mut cursor = Path::new(checked(path, len)?, Scratch::Fixed(&mut buf));
+    if let Err(e) = rewrite(root, false, &mut cursor, op, item, &mut crate::value::Tree { doc: out },
+        Scratch::Fixed(&mut [(*root, 0usize); N])) {
         out.clear();
         return Err(e);
     }
@@ -236,18 +233,42 @@ impl DynamicBatch {
 
     fn step<T: Serialize, const N: usize>(&mut self, path: &[u8; N], op: Operation, item: &T) -> Result<(), Error> {
         if self.failed { return Err(model(ravel::Error::Unbalanced, 0)); }
+        let bytes = match checked(path, N) {
+            Ok(bytes) => bytes, Err(e) => { self.failed = true; return Err(e); }
+        };
+        self.edit(bytes, op, item)
+    }
+
+    fn edit<T: Serialize>(&mut self, path: &[u8], op: Operation, item: &T) -> Result<(), Error> {
+        if self.failed { return Err(model(ravel::Error::Unbalanced, 0)); }
         self.failed = true;
         let mut next = crate::DynamicDocument::new();
         {
             let root = match self.current.root() { Ok(v) => v, Err(e) => return Err(model(e, 0)) };
-            let mut cursor = match Path::new(path, N) { Ok(v) => v, Err(e) => return Err(e) };
+            let mut cursor = Path::new(path, Scratch::growing());
             let mut out = crate::value::Tree { doc: &mut next };
-            if let Err(e) = rewrite(&root, true, &mut cursor, op, item, &mut out) { return Err(e); }
+            if let Err(e) = rewrite(&root, true, &mut cursor, op, item, &mut out, Scratch::growing()) { return Err(e); }
         }
-        if let Err(e) = next.root() { return Err(model(e, N)); }
+        if let Err(e) = next.root() { return Err(model(e, path.len())); }
         self.current = next;
         self.failed = false;
         Ok(())
+    }
+
+    pub fn set_str<T: Serialize>(&mut self, path: &str, item: &T) -> Result<(), Error> {
+        self.edit(path.as_bytes(), Operation::Set, item)
+    }
+
+    pub fn add_str<T: Serialize>(&mut self, path: &str, item: &T) -> Result<(), Error> {
+        self.edit(path.as_bytes(), Operation::Add, item)
+    }
+
+    pub fn replace_str<T: Serialize>(&mut self, path: &str, item: &T) -> Result<(), Error> {
+        self.edit(path.as_bytes(), Operation::Replace, item)
+    }
+
+    pub fn remove_str(&mut self, path: &str) -> Result<(), Error> {
+        self.edit(path.as_bytes(), Operation::Remove, &())
     }
 
     /// Create intermediate objects only for missing keys or null. Array indices must exist.

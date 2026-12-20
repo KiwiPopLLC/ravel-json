@@ -42,7 +42,7 @@ impl Error {
 }
 
 mod pointer;
-pub use pointer::{pointer, pointer_dynamic};
+pub use pointer::{pointer, pointer_dynamic, pointer_str};
 
 mod literal;
 pub use literal::{Builder, DynamicBuilder};
