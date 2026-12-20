@@ -170,11 +170,40 @@ pub fn encode<T: ravel::Encode, const M: usize>(value: &T, output: &mut [u8; M])
 #[derive(Clone, Copy)]
 enum Frame { ArrayStart, ArrayNext, ObjectStart, ObjectNext, Value }
 
+enum Frames<const M: usize> {
+    Fixed([Frame; M]),
+    Growing(ravel::Growable<Frame>),
+}
+
+impl<const M: usize> Frames<M> {
+    fn get(&self, i: usize) -> Result<Frame, ravel::Error> {
+        match self {
+            Frames::Fixed(a) => if i < M { Ok(a[i]) } else { Err(ravel::Error::Capacity) },
+            Frames::Growing(a) => match a.get(i) { Ok(v) => Ok(*v), Err(e) => Err(e) },
+        }
+    }
+
+    // Retain space up to the largest observed depth, reusing closed slots.
+    fn set(&mut self, i: usize, value: Frame) -> Result<(), ravel::Error> {
+        match self {
+            Frames::Fixed(a) => {
+                if i >= M { return Err(ravel::Error::Capacity); }
+                a[i] = value;
+            }
+            Frames::Growing(a) => {
+                if i == a.len() { return a.push(value); }
+                match a.get_mut(i) { Ok(slot) => *slot = value, Err(e) => return Err(e) }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A direct serializer. Every open frame accounts for at least one
 /// output byte, so M bounds both the encoded size and nesting depth.
 pub struct Serializer<'a, const M: usize> {
     out: Writer<'a, M>,
-    frames: [Frame; M],
+    frames: Frames<M>,
     depth: usize,
     root: bool,
     pretty: bool,
@@ -184,7 +213,7 @@ impl<'a, const M: usize> Serializer<'a, M> {
     pub fn new(output: &'a mut [u8; M]) -> Self {
         Serializer {
             out: Writer { buffer: Output::Fixed(output), used: 0, full: false },
-            frames: [Frame::ArrayStart; M],
+            frames: Frames::Fixed([Frame::ArrayStart; M]),
             depth: 0, root: false, pretty: false,
         }
     }
@@ -219,32 +248,31 @@ impl<'a, const M: usize> Serializer<'a, M> {
             return Ok(());
         }
         let i = self.depth - 1;
-        let frame = self.frames[i];
+        let frame = match self.frames.get(i) { Ok(f) => f, Err(e) => return Err(e) };
         match frame {
             Frame::ObjectStart | Frame::ObjectNext => {
                 if !string { return Err(ravel::Error::TypeMismatch); }
                 if let Frame::ObjectNext = frame { self.out.byte(b','); }
                 self.line();
-                self.frames[i] = Frame::Value;
+                if let Err(e) = self.frames.set(i, Frame::Value) { return Err(e); }
             }
             Frame::Value => {
                 self.out.byte(b':');
                 if self.pretty { self.out.byte(b' '); }
-                self.frames[i] = Frame::ObjectNext;
+                if let Err(e) = self.frames.set(i, Frame::ObjectNext) { return Err(e); }
             }
             Frame::ArrayStart | Frame::ArrayNext => {
                 if let Frame::ArrayNext = frame { self.out.byte(b','); }
                 self.line();
-                self.frames[i] = Frame::ArrayNext;
+                if let Err(e) = self.frames.set(i, Frame::ArrayNext) { return Err(e); }
             }
         }
         self.check()
     }
 
     fn open(&mut self, frame: Frame, byte: u8) -> Result<(), ravel::Error> {
-        if self.depth == M { return Err(ravel::Error::Capacity); }
         if let Err(e) = self.prefix(false) { return Err(e); }
-        self.frames[self.depth] = frame;
+        if let Err(e) = self.frames.set(self.depth, frame) { return Err(e); }
         self.depth += 1;
         self.out.byte(byte);
         self.check()
@@ -269,6 +297,18 @@ impl<'a, const M: usize> Serializer<'a, M> {
 }
 
 impl<'a, const M: usize> ravel::Serializer for Serializer<'a, M> {
+    fn serialize_text(&mut self, text: &str) -> Result<(), ravel::Error> {
+        if let Err(e) = self.prefix(true) { return Err(e); }
+        self.out.byte(b'"');
+        let mut i = 0usize;
+        while i < text.len() && !self.out.full {
+            self.out.escaped(text.as_bytes()[i]);
+            i += 1;
+        }
+        self.out.byte(b'"');
+        self.check()
+    }
+
     fn serialize_scalar(&mut self, v: &ravel::DynamicValue<'_>) -> Result<(), ravel::Error> {
         let text = v.is_string();
         if !text && !v.is_number() { return Err(ravel::Error::TypeMismatch); }
@@ -320,7 +360,7 @@ impl<'a, const M: usize> ravel::Serializer for Serializer<'a, M> {
 
     fn end(&mut self) -> Result<(), ravel::Error> {
         if self.depth == 0 { return Err(ravel::Error::Unbalanced); }
-        let top = self.frames[self.depth - 1];
+        let top = match self.frames.get(self.depth - 1) { Ok(f) => f, Err(e) => return Err(e) };
         if let Frame::Value = top { return Err(ravel::Error::Unbalanced); }
         self.depth -= 1;
         match top { Frame::ArrayNext | Frame::ObjectNext => self.line(), _ => {} }
@@ -362,7 +402,7 @@ impl<'a, const M: usize> Serializer<'a, M> {
     }
 }
 
-/// Serialize once with growing output and up to 128 open containers.
+/// Serialize once with growing output and frame storage.
 pub fn to_bytes<T: ravel::Serialize>(value: &T) -> Result<crate::JsonBytes, Error> {
     growing(value, false)
 }
@@ -375,9 +415,9 @@ pub fn to_bytes_pretty<T: ravel::Serialize>(value: &T) -> Result<crate::JsonByte
 fn growing<T: ravel::Serialize>(value: &T, pretty: bool) -> Result<crate::JsonBytes, Error> {
     let mut bytes = crate::JsonBytes::new();
     {
-        let mut s = Serializer::<128> {
+        let mut s = Serializer::<0> {
             out: Writer { buffer: Output::Growing(&mut bytes), used: 0, full: false },
-            frames: [Frame::ArrayStart; 128],
+            frames: Frames::Growing(ravel::Growable::new()),
             depth: 0, root: false, pretty,
         };
         match value.serialize(&mut s) {

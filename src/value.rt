@@ -20,9 +20,13 @@ pub(crate) fn double<S: Serializer>(out: &mut S, value: f64) -> Result<(), Error
 }
 
 #[derive(Drop)]
-struct Tree<'a, const E: usize, const B: usize> { doc: &'a mut Document<E, B> }
+pub(crate) struct Tree<'a, S> { pub(crate) doc: &'a mut S }
 
-impl<'a, const E: usize, const B: usize> Serializer for Tree<'a, E, B> {
+impl<'a, S: Serializer> Serializer for Tree<'a, S> {
+    fn serialize_text(&mut self, v: &str) -> Result<(), Error> { self.doc.serialize_text(v) }
+    fn serialize_scalar(&mut self, v: &ravel::DynamicValue<'_>) -> Result<(), Error> {
+        self.doc.serialize_scalar(v)
+    }
     fn serialize_f32(&mut self, v: f32) -> Result<(), Error> { single(self, v) }
     fn serialize_f64(&mut self, v: f64) -> Result<(), Error> { double(self, v) }
     fn serialize_unit(&mut self) -> Result<(), Error> { self.doc.serialize_unit() }
@@ -48,4 +52,15 @@ pub fn to_value<T: Serialize, const E: usize, const B: usize>(
     }
     if !output.complete() { output.clear(); return Err(Error::Unbalanced); }
     Ok(())
+}
+
+pub fn to_dynamic<T: Serialize>(value: &T) -> Result<ravel::DynamicDocument, Error> {
+    let mut output = ravel::DynamicDocument::new();
+    if let Err(e) = value.serialize(&mut Tree { doc: &mut output }) { return Err(e); }
+    if let Err(e) = output.root() { return Err(e); }
+    Ok(output)
+}
+
+pub fn from_dynamic<T: ravel::Deserialize>(doc: &ravel::DynamicDocument) -> Result<T, Error> {
+    match doc.root() { Ok(v) => v.decode(), Err(e) => Err(e) }
 }

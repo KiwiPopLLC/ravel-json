@@ -6,8 +6,7 @@ For generic field and element helpers, import `ravel::DeserializerExt` or `ravel
 
 ## Dynamically allocated trees
 
-Use the matching Ravel revision with standard `Option<T>`, `char` and
-`DynamicValue::scalar_str` support. `parse_dynamic(input, len)` returns an owned `DynamicDocument`
+Use [Ravel PR 13](https://github.com/KiwiPopLLC/ravel/pull/13) or its merged revision. `parse_dynamic(input, len)` returns an owned `DynamicDocument`
 with growing node and scalar storage. It uses a temporary page mapping of
 twice the input array capacity rounded up to whole pages, released before
 return. No input or scratch borrow survives parsing.
@@ -24,9 +23,20 @@ last duplicate. Serialization and entry iteration preserve every occurrence.
 escaping, array-index checks and byte offsets as `pointer`. It keeps the
 dynamic tree's last-key lookup behavior. Use `scalar_str()` on the result
 to borrow decoded strings and exact number tokens. `to_bytes(&root)`
-and `to_bytes_pretty(&root)` grow their output and support 128 open
-containers. Pretty output uses two spaces per nesting level.
+and `to_bytes_pretty(&root)` grow both output and container storage. Pretty output uses two spaces per nesting level.
 See [the dynamic tests](tests/dynamic.rt) for large arrays and long strings.
+
+`to_dynamic(&value)` and `from_dynamic(&doc)` convert typed data to and
+from an owned tree. `from_slice_dynamic` accepts an input array and length.
+`StreamDeserializer::next_dynamic` and `next_dynamic_as` consume one
+whitespace-separated value with temporary scratch space per call.
+A schema error consumes one value. Syntax errors terminate the stream.
+
+Use `DynamicBatch::new(&doc)` to stage `add`, `replace`, `remove` and `set`.
+Each edit rebuilds the tree and uses path-sized stack storage. The last
+matching member wins. Removing it can expose an earlier duplicate.
+`finish()` returns a new document only if all edits succeeded. The source
+stays intact. New values use the JSON convention of null for nonfinite floats.
 
 ## Read any JSON value
 
@@ -154,13 +164,13 @@ the next read. Dropping the cursor discards unread buffered input.
 
 `to_bytes(&value)` returns an owned `JsonBytes`. Borrow the UTF-8 output
 with `as_bytes()`. Storage grows by doubling page mappings and is released
-on drop. The compact encoder supports 128 open containers. Allocation
+on drop. Frame storage grows with maximum nesting depth. Allocation
 failure or excessive nesting returns `Kind::Capacity`. Existing document
 and fixed-buffer APIs keep their original limits.
 
 ## Preserve raw JSON
 
-`from_raw` validates a complete input with a scratch document and returns a `RawValue` borrowing the original bytes. `to_raw_value` borrows a newly serialized output buffer. Use `copy_to` or `Serializer::raw_value` to preserve internal whitespace and escape spelling while excluding surrounding whitespace. [The stream tests](tests/streams.rt) read a raw fragment, reuse the scratch document for typed values and embed the original fragment in an array.
+`from_raw` validates a complete input with a scratch document and returns a `RawValue` borrowing the original bytes. `to_raw_value` borrows a newly serialized output buffer. Use `get()` to borrow the original UTF-8 text, or `copy_to` or `Serializer::raw_value` to preserve internal whitespace and escape spelling while excluding surrounding whitespace. [The stream tests](tests/streams.rt) read a raw fragment, reuse the scratch document for typed values and embed the original fragment in an array.
 
 ## Compatibility helpers
 
