@@ -6,8 +6,8 @@ For generic field and element helpers, import `ravel::DeserializerExt` or `ravel
 
 ## Dynamically allocated trees
 
-Use [Ravel PR 12](https://github.com/KiwiPopLLC/ravel/pull/12) or its merged
-revision. `parse_dynamic(input, len)` returns an owned `DynamicDocument`
+Use the matching Ravel revision with standard `Option<T>`, `char` and
+`DynamicValue::scalar_str` support. `parse_dynamic(input, len)` returns an owned `DynamicDocument`
 with growing node and scalar storage. It uses a temporary page mapping of
 twice the input array capacity rounded up to whole pages, released before
 return. No input or scratch borrow survives parsing.
@@ -20,7 +20,12 @@ let doc = ravel_json::parse_dynamic(b"[1,true]", 8);
 Call `root()` on the successful document and use `get`, `get_index`,
 `get_entry` or `decode` on the borrowed `DynamicValue`. Lookup chooses the
 last duplicate. Serialization and entry iteration preserve every occurrence.
-`to_bytes(&root)` grows its output and supports 128 open containers.
+`pointer_dynamic(&root, path, len)` follows RFC 6901 paths with the same
+escaping, array-index checks and byte offsets as `pointer`. It keeps the
+dynamic tree's last-key lookup behavior. Use `scalar_str()` on the result
+to borrow decoded strings and exact number tokens. `to_bytes(&root)`
+and `to_bytes_pretty(&root)` grow their output and support 128 open
+containers. Pretty output uses two spaces per nesting level.
 See [the dynamic tests](tests/dynamic.rt) for large arrays and long strings.
 
 ## Read any JSON value
@@ -189,3 +194,9 @@ These checks cover reader bounds and the JSON output wrapper under
 Ravel's contracts. The full theorem still needs a proof of the scratch
 mapping in [parse_dynamic](src/read.rt). Ravel's underlying allocation
 and slice operations have separate proof obligations.
+
+
+Focused theorem and typing checks also pass for `--only pointer-`,
+`--only write-to_bytes` and `--only write-growing` under the declared
+contracts. See [the dynamic tests](tests/dynamic.rt) for escaped paths,
+duplicate keys, long strings and pretty output.

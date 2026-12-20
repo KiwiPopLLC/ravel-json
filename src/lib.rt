@@ -40,7 +40,7 @@ impl Error {
 }
 
 mod pointer;
-pub use pointer::pointer;
+pub use pointer::{pointer, pointer_dynamic};
 
 mod literal;
 pub use literal::Builder;
@@ -59,7 +59,7 @@ pub use io::{ReaderStream, Buffer, from_reader, to_vec, to_vec_pretty};
 
 mod grow;
 pub use grow::JsonBytes;
-pub use write::to_bytes;
+pub use write::{to_bytes, to_bytes_pretty};
 
 pub use read::parse_dynamic;
 pub use ravel::{DynamicDocument, DynamicValue};

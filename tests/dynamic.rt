@@ -3,6 +3,8 @@ use ravel::{Deserializer, Error};
 use ravel_json::{parse_dynamic, to_bytes};
 
 pub fn run() -> u8 {
+    let code = lookup();
+    if code != 0 { return code; }
     let input = b"{\"k\":null,\"k\":[true,42,{\"s\":\"a\\nb\"}]}";
     let doc = match parse_dynamic(input, input.len()) { Ok(d) => d, _ => return 240 };
     let root = match doc.root() { Ok(v) => v, _ => return 241 };
@@ -27,7 +29,31 @@ pub fn run() -> u8 {
     if root.len() != 2049 { return 251; }
     let text = match root.get_index(2048) { Ok(v) => v, _ => return 252 };
     if text.len() != 5118 { return 253; }
+    match text.scalar_str() { Ok(s) => if s.len() != 5118 { return 226; }, _ => return 227 }
     let out = match to_bytes(&root) { Ok(v) => v, _ => return 254 };
     if out.len() != 9218 || out.as_bytes()[5120] != b'x' { return 255; }
+    0
+}
+
+fn lookup() -> u8 {
+    use ravel_json::{pointer_dynamic, to_bytes_pretty};
+    let input = b"{\"x/y\":null,\"x/y\":{\"~\":[true,-3,\"\\ud83e\\udd80\"]}}";
+    let doc = match parse_dynamic(input, input.len()) { Ok(d) => d, _ => return 210 };
+    let root = match doc.root() { Ok(v) => v, _ => return 211 };
+    match pointer_dynamic(&root, b"", 0) { Ok(v) => if !v.is_object() { return 212; }, _ => return 213 }
+    let path = b"/x~1y/~0";
+    let array = match pointer_dynamic(&root, path, path.len()) { Ok(v) => v, _ => return 214 };
+    if !array.is_array() { return 215; }
+    if let Ok(_) = pointer_dynamic(&array, b"/01", 3) { return 216; }
+    if let Ok(_) = pointer_dynamic(&root, b"/~2", 3) { return 217; }
+    let num = match pointer_dynamic(&array, b"/1", 2) { Ok(v) => v, _ => return 218 };
+    if !num.is_i64() || num.is_u64() { return 219; }
+    match num.scalar_str() { Ok("-3") => {}, _ => return 220 }
+    let crab = match pointer_dynamic(&array, b"/2", 2) { Ok(v) => v, _ => return 221 };
+    let decoded: Result<Option<char>, Error> = crab.decode();
+    match decoded { Ok(Some('🦀')) => {}, _ => return 222 }
+    let bytes = match to_bytes_pretty(&array) { Ok(v) => v, _ => return 223 };
+    let expected = "[\n  true,\n  -3,\n  \"🦀\"\n]";
+    if bytes.as_bytes() != expected.as_bytes() { return 224; }
     0
 }

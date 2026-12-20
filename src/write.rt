@@ -364,12 +364,21 @@ impl<'a, const M: usize> Serializer<'a, M> {
 
 /// Serialize once with growing output and up to 128 open containers.
 pub fn to_bytes<T: ravel::Serialize>(value: &T) -> Result<crate::JsonBytes, Error> {
+    growing(value, false)
+}
+
+/// Use the same indentation and escaping as to_writer_pretty.
+pub fn to_bytes_pretty<T: ravel::Serialize>(value: &T) -> Result<crate::JsonBytes, Error> {
+    growing(value, true)
+}
+
+fn growing<T: ravel::Serialize>(value: &T, pretty: bool) -> Result<crate::JsonBytes, Error> {
     let mut bytes = crate::JsonBytes::new();
     {
         let mut s = Serializer::<128> {
             out: Writer { buffer: Output::Growing(&mut bytes), used: 0, full: false },
             frames: [Frame::ArrayStart; 128],
-            depth: 0, root: false, pretty: false,
+            depth: 0, root: false, pretty,
         };
         match value.serialize(&mut s) {
             Ok(()) => if let Err(e) = s.finish() { return Err(e); },
