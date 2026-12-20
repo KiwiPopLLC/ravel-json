@@ -1,0 +1,52 @@
+#![dialect(Rust)]
+use ravel_json::{ByteStream, Error, Kind, RawFragment, from_bytes_detailed};
+use ravel::{BorrowDeserialize, BorrowedExt, Growable, Problem};
+
+#[derive(BorrowDeserialize)]
+struct Message<'a> { text: &'a str }
+
+pub fn run() -> u8 {
+    let bytes = r#"  { "text": "a\u0062" }["c"]true 45.60e+02  "#.as_bytes();
+    let mut stream = match ByteStream::new(bytes) { Ok(v) => v, Err(_) => return 1 };
+    let raw = match stream.next_raw() { Ok(Some(v)) => v, _ => return 2 };
+    if raw.byte_offset() != 2 || raw.len() + 2 != stream.byte_offset() { return 3; }
+    let arr = match stream.next_dynamic() { Ok(Some(v)) => v, _ => return 4 };
+    match stream.next_as::<bool>() { Ok(Some(true)) => {}, _ => return 5 }
+    let number = match stream.next_raw() { Ok(Some(v)) => v, _ => return 6 };
+    match number.get() { Ok("45.60e+02") => {}, _ => return 7 }
+    match stream.next_raw() { Ok(None) => {}, _ => return 8 }
+    if stream.byte_offset() != bytes.len() { return 9; }
+    match raw.get() { Ok(s) => if s != r#"{ "text": "a\u0062" }"# { return 10; }, _ => return 11 }
+    let mut output = [0u8; 64];
+    let mut writer = ravel_json::Serializer::new(&mut output);
+    if let Err(_) = writer.raw_fragment(&raw) { return 29; }
+    let n = match writer.finish() { Ok(n) => n, _ => return 30 };
+    if n != raw.len() { return 31; }
+    let mut i = 0usize;
+    while i < n {
+        if output[i] != raw.as_bytes()[i] { return 32; }
+        i += 1;
+    }
+    let doc = match raw.decode::<ravel::DynamicDocument>() { Ok(v) => v, Err(_) => return 12 };
+    let root = match doc.root() { Ok(v) => v, Err(_) => return 13 };
+    match root.decode_borrowed::<Message<'_>>() { Ok(v) => if v.text != "ab" { return 14; }, _ => return 15 }
+    if let Err(_) = arr.root() { return 16; }
+    let mut stream = match ByteStream::new(b"1 false 3 4true") { Ok(v) => v, _ => return 17 };
+    match stream.next_as::<u8>() { Ok(Some(1)) => {}, _ => return 18 }
+    match stream.next_as::<u8>() { Err(_) => {}, _ => return 19 }
+    match stream.next_as::<u8>() { Ok(Some(3)) => {}, _ => return 20 }
+    match stream.next_raw() { Err(Error { offset: 11, kind: Kind::Syntax }) => {}, _ => return 21 }
+    if stream.byte_offset() != 9 { return 22; }
+    match stream.next_raw() { Ok(None) => {}, _ => return 23 }
+    if let Ok(_) = RawFragment::from_str("[]{}") { return 24; }
+    if let Ok(_) = RawFragment::from_str(r#""\uD800""#) { return 25; }
+    if let Ok(_) = RawFragment::from_str(" \n") { return 26; }
+    match ByteStream::new(&[49u8, 32, 255]) {
+        Err(Error { offset: 2, kind: Kind::InvalidUtf8 }) => {}, _ => return 27,
+    }
+    match from_bytes_detailed::<Growable<bool>>(b"[true,5]") {
+        Err(Error { kind: Kind::Schema(ravel::Error::AtIndex(1, Problem::TypeMismatch)), .. }) => {},
+        _ => return 28,
+    }
+    0
+}

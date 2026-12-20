@@ -396,6 +396,10 @@ pub fn to_writer_pretty<T: ravel::Serialize, const M: usize>(value: &T, output: 
 }
 
 impl<'a, const M: usize> Serializer<'a, M> {
+    pub fn raw_fragment(&mut self, value: &crate::RawFragment<'_>) -> Result<(), ravel::Error> {
+        self.raw(value.as_bytes(), value.len())
+    }
+
     pub fn raw_owned(&mut self, value: &crate::OwnedRawValue) -> Result<(), ravel::Error> {
         self.raw(value.as_bytes(), value.len())
     }

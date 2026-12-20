@@ -207,6 +207,24 @@ on drop. Frame storage grows with maximum nesting depth. Allocation
 failure returns `Kind::Capacity`. Existing document
 and fixed-buffer APIs keep their original limits.
 
+## Stream a runtime-sized byte slice
+
+`ByteStream::new(&[u8])` validates the complete input as UTF-8. Mix
+`next_raw()`, `next_dynamic()` and `next_as::<T>()` on the same cursor.
+Strings and containers may be adjacent. Separate consecutive numbers and
+literals with whitespace. After a schema failure the next value is available.
+A syntax or allocation failure ends the stream. `byte_offset()` reports
+the end of the last complete value, including trailing whitespace once
+the cursor reaches EOF. `Error.offset` locates the failure.
+
+`RawFragment::from_bytes` and `from_str` validate one exact fragment.
+The bytes returned by `as_bytes()` borrow the input and can outlive the
+stream. Use `Serializer::raw_fragment` to embed them unchanged or `decode`
+for deferred typed reads. Raw validation builds no tree. It reuses growing
+scratch space for nesting and escaped strings. For a single typed read
+with field or element error context, use `from_bytes_detailed`.
+See [runtime input tests](tests/runtime.rt).
+
 ## Preserve raw JSON
 
 `OwnedRawValue::from_bytes` and `from_str` validate one document and own
