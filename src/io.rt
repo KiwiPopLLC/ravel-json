@@ -247,3 +247,22 @@ pub fn from_reader_dynamic<T: Deserialize, R: Read>(reader: &mut R) -> Result<T,
         }
     }
 }
+
+impl<const N: usize> Buffer<N> {
+    pub fn new() -> Self { Buffer { bytes: [0u8; N], len: 0 } }
+}
+
+impl<const N: usize> Write for Buffer<N> {
+    fn write<const M: usize>(&mut self, src: &[u8; M], offset: usize, len: usize) -> Result<usize, isize> {
+        if offset > M || len > M - offset { return Err(-22); }
+        if len != 0 && self.len >= N { return Err(-28); }
+        let mut i = 0usize;
+        while i < len && self.len < N {
+            if i >= M - offset { return Err(-22); }
+            self.bytes[self.len] = src[offset + i];
+            self.len += 1;
+            i += 1;
+        }
+        Ok(i)
+    }
+}

@@ -184,6 +184,23 @@ Interrupted transfers retry. `Error::is_io()` and `Category::Io` identify
 I/O failures. `Kind::Io(code)` preserves the signed code and the offset
 counts bytes already transferred. See the [buffer tests](tests/buffers.rt).
 
+### Direct output
+
+`to_sink(&value, &mut writer)` writes to an `io::Write` sink in one pass.
+It retains a 256-byte output chunk and a growing stack of open containers.
+A successful call returns the encoded byte count. Interrupted writes retry,
+short writes resume at the first unsent byte, and a zero write returns
+`Io(-32)`. An I/O error offset counts only accepted bytes. A schema error
+reports the encoding position. Either failure can leave a prefix in the sink.
+Use `Buffer::<N>::new()` as a fixed sink when needed. A full buffer reports
+`Io(-28)` on a further nonempty write.
+
+`to_sink_pretty(&value, &mut writer, indent)`, `to_bytes_indented(&value, indent)`
+and `Serializer::indented(&mut bytes, indent)` take a UTF-8 indentation
+string containing spaces or tabs. Invalid indentation fails before output,
+with the offset in the indentation string. Existing pretty functions use
+two spaces. See [direct output tests](tests/sink.rt).
+
 ### Incremental input and growable output
 
 `ReaderStream::new(reader)` owns a synchronous `io::Read` source. Call
